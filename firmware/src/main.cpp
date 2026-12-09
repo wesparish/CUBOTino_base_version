@@ -200,8 +200,9 @@ void flushNotifications(uint32_t now) {
   if (outgoing.empty() || static_cast<uint32_t>(now - lastNotify) < 10) return;
   auto& item = outgoing.front();
   const auto count = std::min<std::size_t>(20, item.text.size() - item.offset);
-  tx->setValue(reinterpret_cast<const uint8_t*>(item.text.data() + item.offset), count);
-  if (tx->notify()) {
+  // Send an immutable copy of this fragment. notify() without a payload queues
+  // a characteristic-update event, which can coalesce/read a later fragment.
+  if (tx->notify(reinterpret_cast<const uint8_t*>(item.text.data() + item.offset), count)) {
     item.offset += count;
     if (item.offset == item.text.size()) outgoing.pop_front();
   }
@@ -223,7 +224,10 @@ void setup() {
   auto* server = NimBLEDevice::createServer();
   server->setCallbacks(&serverCallbacks, false);
   auto* service = server->createService(kService);
-  auto* rx = service->createCharacteristic(kRx, NIMBLE_PROPERTY::WRITE, kLineSize);
+  // Each ATT write is one <=20-byte fragment; only our application framer
+  // buffers the full JSON line. NimBLE allocates the attribute's max length on
+  // its host-task stack during writes, so do not use kLineSize here.
+  auto* rx = service->createCharacteristic(kRx, NIMBLE_PROPERTY::WRITE, 20);
   rx->setCallbacks(&rxCallbacks);
   tx = service->createCharacteristic(kTx, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY, 512);
   service->start();

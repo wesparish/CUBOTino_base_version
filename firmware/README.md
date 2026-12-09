@@ -34,7 +34,11 @@ files. This firmware's NVS calibration is independent of those files.
 ## Initial hardware test
 
 The compiler/native/browser tests do not replace testing your actual mechanism.
-The firmware has not yet been flashed or tested on the user's robot.
+The firmware has now been flashed onto the user's ESP32. USB status, centering,
+individual 1500/1700µs jogs, completion events, and STOP responses were checked.
+BLE discovery and a fragmented hello reply worked from the development computer,
+but that desktop link disconnected during subsequent testing. Phone BLE stability,
+NVS persistence across power cycles, and real-cube mechanics still need validation.
 
 1. Flash with servo power disconnected. Verify boot prints a JSON `boot` event
    with `busy:false`, `homed:false`; no PWM position is requested.
@@ -75,6 +79,9 @@ after any servo-power interruption too.
   failures include `error`. Unsolicited events include `event`. All output
   records carry `state:{busy,homed,calibrated,done,total}`.
 * Writes and notifications are fragmented to 20 bytes and reassembled by line.
+  RX's GATT attribute is limited to 20 bytes (not the full JSON line). Each TX
+  fragment is sent as a copied payload, not a deferred characteristic-update
+  event, which can coalesce updates and lose fragments on the real BLE stack.
   Receive lines are bounded at 1023 bytes. Command / notification queues are
   bounded, and a transport overflow stops the engine. Notifications drain
   without blocking servo timing. BLE callbacks only enqueue commands.
