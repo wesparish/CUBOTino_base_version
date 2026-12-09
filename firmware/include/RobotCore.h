@@ -241,7 +241,11 @@ class Engine {
   void primitive(char op) {
     if (op == 'F') {
       add(Servo::Lid, config.lidFlip, config.flipMs);
-      add(Servo::Lid, config.lidOpen, config.flipMs);
+      // Square the landed cube before any subsequent whole-cube spin. Merely
+      // reopening can leave a loose cube twisted on a holder corner.
+      add(Servo::Lid, config.lidClose, config.lidMs);
+      add(Servo::Lid, config.lidClose - config.lidRelease, config.releaseMs);
+      add(Servo::Lid, config.lidOpen, config.lidMs);
       return;
     }
     const int direction = (op == 'S' || op == 'R') ? 1 : -1;

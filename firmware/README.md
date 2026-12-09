@@ -97,7 +97,11 @@ after any servo-power interruption too.
   `start` consumes the committed program once. Nothing moves during upload.
 * `test` accepts `move:"flip"|"spin"|"layer"`, using the same calibrated engine.
   `stop` always discards the program and releases PWM.
-* `F`: front face falls to bottom, lid flip then open. `S`/`s`: rotate the whole
+* `F`: front face falls to bottom, lid closes gently to square the landed cube,
+  applies the configured close-release offset, then opens fully before the next
+  action. This seating sequence was added in firmware `phone-first-0.1.1` after
+  manual calibration showed a loose cube could catch on a holder corner.
+  `S`/`s`: rotate the whole
   cube +90/−90 degrees as viewed from below, lid open. `R`/`r`: rotate the bottom
   layer +90/−90, lid closed then released, holder overshoot and settle, lid open.
   Holder starts at 0 and must stay in −1..+1 quarter turns. The browser uses a

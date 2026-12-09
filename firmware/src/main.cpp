@@ -142,7 +142,7 @@ void handle(const char* line) {
     upload.clear(); engine.stop();
   } else if (cmd == "hello") {
     response["protocol"] = 1;
-    response["firmware"] = "phone-first-0.1.0";
+    response["firmware"] = "phone-first-0.1.1";
     response["lidPin"] = kLidPin; response["cubePin"] = kCubePin;
     settingsJson(response["settings"].to<JsonObject>(), engine.config);
   } else if (engine.busy()) {

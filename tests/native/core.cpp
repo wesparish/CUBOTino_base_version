@@ -112,11 +112,52 @@ void tests() {
   {
     FakeIO io; Engine e(io); prepare(e); io.writes.clear();
     assert(!e.start("SsF")); finish(e);
-    assert(io.writes.size()==6);
+    assert(io.writes.size()==8);
     assert(io.writes[1].us==e.config.cubeCW-e.config.sideRelease);
     assert(io.writes[3].us==e.config.cubeHome);
     assert(io.writes[4].servo==Servo::Lid && io.writes[4].us==e.config.lidFlip);
-    assert(io.writes[5].us==e.config.lidOpen);
+    assert(io.writes[5].us==e.config.lidClose);
+    assert(io.writes[6].us==e.config.lidClose-e.config.lidRelease);
+    assert(io.writes[7].us==e.config.lidOpen);
+  }
+  {
+    // Regression: a flip followed by a spin must square/release the cube and
+    // fully reopen the lid before the holder gets any rotation command.
+    FakeIO io; Engine e(io); prepare(e); io.writes.clear();
+    e.config.lidFlip=600; e.config.lidClose=1570; e.config.lidOpen=1200;
+    e.config.lidRelease=20;
+    assert(!e.start("FS"));
+    uint32_t now=0;
+    e.tick(now); assert(io.writes.size()==1 && io.writes.back().us==600);
+    now+=e.config.flipMs;
+    e.tick(now-1); assert(io.writes.size()==1);
+    e.tick(now); assert(io.writes.back().us==1570);
+    now+=e.config.lidMs;
+    e.tick(now); assert(io.writes.back().us==1550);
+    now+=e.config.releaseMs;
+    e.tick(now); assert(io.writes.back().us==1200);
+    now+=e.config.lidMs;
+    e.tick(now); // F completes; S explicitly holds lid open before spinning.
+    assert(e.done==1 && io.writes.size()==5);
+    for(const auto& write:io.writes) assert(write.servo==Servo::Lid);
+    now+=e.config.lidMs;
+    e.tick(now-1); assert(io.writes.size()==5);
+    e.tick(now); assert(io.writes.size()==6 && io.writes.back().servo==Servo::Cube);
+    finish(e,now); assert(e.done==2 && io.events.back()=="complete");
+  }
+  {
+    // STOP during flip, seating, release, or reopening must also prevent the
+    // queued spin. No later tick may restart it.
+    for(uint32_t at=0;at<3600;at+=50) {
+      FakeIO io; Engine e(io); prepare(e); io.writes.clear();
+      assert(!e.start("FS"));
+      for(uint32_t now=0;now<=at;now+=50) e.tick(now);
+      e.stop(); const auto count=io.writes.size();
+      e.tick(at+100000);
+      assert(io.writes.size()==count && !e.busy() && !e.homed);
+      for(const auto& write:io.writes)
+        assert(write.servo!=Servo::Cube || write.us==0);
+    }
   }
   {
     // Abort at every phase of a layer-turn pair. No tick can restart the queue.
