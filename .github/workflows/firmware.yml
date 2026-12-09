@@ -1,0 +1,35 @@
+name: ESP32 BLE firmware
+on:
+  push:
+    branches: [feat-phone-first-ble]
+    paths: ['firmware/**', 'tests/native/**', 'tests/firmware.test.mjs', '.github/workflows/firmware.yml']
+  pull_request:
+    paths: ['firmware/**', 'tests/native/**', 'tests/firmware.test.mjs', '.github/workflows/firmware.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Test portable firmware with address/undefined-behavior sanitizers
+        run: node --test tests/firmware.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install platformio==6.1.19 intelhex==2.3.0
+      - run: pio run --project-dir firmware
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cubotino-esp32-ble
+          path: |
+            firmware/.pio/build/esp32dev/firmware.bin
+            firmware/.pio/build/esp32dev/bootloader.bin
+            firmware/.pio/build/esp32dev/partitions.bin
+          if-no-files-found: error

@@ -7,9 +7,10 @@ local cube solving, and direct BLE control. **Web preview:**
 https://wesparish.github.io/CUBOTino_base_version/
 
 Start with **Load scrambled cube (demo)**, then **Validate & solve on phone**.
-Camera/scanning/solving can be tested now; robot control requires the forthcoming
-BLE firmware, not the original MicroPython application. See
-[phone-first testing notes](docs/phone-first.md). The original project follows.
+Camera/scanning/solving can be tested now; robot control requires the C++
+[BLE firmware](firmware/README.md), not the original MicroPython application.
+Firmware builds and portable tests pass; physical robot validation is pending.
+See [phone-first testing notes](docs/phone-first.md). The original project follows.
 
 
 This repo contains the files to build CUBOTino_base_version: a Small, Simple, 3D Printed, Inexpensive Rubik's Cube Solver Robot.<br /><br />

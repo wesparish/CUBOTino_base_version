@@ -1,0 +1,117 @@
+# ESP32 phone-first BLE firmware
+
+Target: existing **classic ESP32-WROOM 30-pin development board, 4MB flash**.
+Lid is **GPIO23**, cube holder **GPIO22**. No touch plate or Wi-Fi is used.
+The phone handles scanning, validity checks, solving, and movement planning.
+
+This replaces MicroPython, not an extra script installed inside MicroPython.
+Calibration from the original Python text file is not imported. No startup,
+connection, or reconnect motion is commanded. The saved settings survive reboot;
+the homed/armed position does not. There is no physical position feedback.
+
+## Build / flash
+
+Install PlatformIO Core on the development computer, then from the repository:
+
+```sh
+pio run --project-dir firmware
+# When ready for hardware testing, with servo power disconnected:
+pio run --project-dir firmware --target upload --upload-port /dev/ttyUSB0
+pio device monitor --port /dev/ttyUSB0 --baud 115200
+```
+
+Close the serial monitor before flashing or using other USB tools. PlatformIO
+6.1.19 and the versions in `platformio.ini` were used for this branch. If an
+existing PlatformIO environment reports missing `intelhex`, install
+`intelhex==2.3.0` into that environment. CI compiles the firmware and publishes
+the application/bootloader/partition binaries as artifacts; these are separate
+images, not a single merged image.
+
+To restore the manual's MicroPython setup, erase flash and write the repository's
+`MicropythonBin/esp32-20210902-v1.17.bin` at `0x1000`, then upload its Python
+files. This firmware's NVS calibration is independent of those files.
+
+## Initial hardware test
+
+The compiler/native/browser tests do not replace testing your actual mechanism.
+The firmware has not yet been flashed or tested on the user's robot.
+
+1. Flash with servo power disconnected. Verify boot prints a JSON `boot` event
+   with `busy:false`, `homed:false`; no PWM position is requested.
+2. Open https://wesparish.github.io/CUBOTino_base_version/ in Android Chrome.
+   Tap **Connect robot**, choose **CUBOTino-BLE**. Check settings load and the
+   display says calibration is needed. No Android settings pairing is required.
+3. With both servo shafts free, connect servo power (use the working USB-A to
+   USB-C cable). **Center free shafts** should position both to 1500µs. Test
+   **Move selected servo** in small steps to verify D23 is lid and D22 is holder.
+   STOP should release both PWM outputs. A disconnect should also release them.
+4. Fit the mechanism following the manual, then tune positions with no cube
+   first. The defaults are estimates for 0.5–2.5ms servos, not calibrated values.
+   Use manual µs control / position tests; preserve `lidFlip < lidOpen < lidClose`
+   and `cubeCCW < cubeHome < cubeCW`. CW/CCW are from the servo's viewpoint.
+5. Tune the holder's end release and home overtravel so the cube's layers align.
+   Tune lid close/release so it constrains the top two layers without binding.
+   Start with long delays. Save settings; each save clears the calibration flag.
+6. Mark calibration complete. Home with the cube removed, then test one flip,
+   spin out/back, and layer out/back (layer test with a cube), re-homing with
+   cube removed between tests. The browser enables these tests only when homed.
+7. Scan a cube, calculate, home with the cube removed, then load it with original
+   U up and F toward you. Send the solution. Keep the phone tab visible. Test
+   STOP/disconnect behavior before attempting a complete solve.
+
+STOP and disconnect release PWM and discard work rather than automatically
+moving an uncertain mechanism to home. A servo may coast or hold briefly after
+PWM is removed; these commands do not cut its supply. After interruption, remove
+the cube, re-home, restore the scan orientation, and scan again. The software
+cannot know whether a movement completed after servo power is unplugged; re-home
+after any servo-power interruption too.
+
+## Motion and protocol
+
+* Standard BLE GATT: service `e35b1000-75bb-4e92-87c0-10aabeef0001`, RX WRITE
+  `e35b1001-75bb-4e92-87c0-10aabeef0001`, TX NOTIFY
+  `e35b1002-75bb-4e92-87c0-10aabeef0001`.
+* UTF-8 newline JSON requests: `{"id":1,"cmd":"hello"}`. Replies echo `id`;
+  failures include `error`. Unsolicited events include `event`. All output
+  records carry `state:{busy,homed,calibrated,done,total}`.
+* Writes and notifications are fragmented to 20 bytes and reassembled by line.
+  Receive lines are bounded at 1023 bytes. Command / notification queues are
+  bounded, and a transport overflow stops the engine. Notifications drain
+  without blocking servo timing. BLE callbacks only enqueue commands.
+* `hello` returns `protocol:1`, firmware version, physical pins, settings/state.
+  `home` opens the lid then homes the holder. `center` positions free shafts.
+  `jog` accepts `servo:"lid"|"cube"` and integer `us:500..2500`.
+* `config` requires all 14 fields under `settings`, validates both individual
+  ranges and release/overtravel relationships, and persists a versioned record.
+  `calibrated` persists the user's completed-calibration flag.
+* `begin` requires `length:1..2048` and unsigned `hash` (FNV-1a); `data` requires
+  exact `offset` and an ASCII `data` chunk of 1..80 actions; `commit` checks the
+  entire buffer, checksum, action alphabet, and holder travel before arming it.
+  `start` consumes the committed program once. Nothing moves during upload.
+* `test` accepts `move:"flip"|"spin"|"layer"`, using the same calibrated engine.
+  `stop` always discards the program and releases PWM.
+* `F`: front face falls to bottom, lid flip then open. `S`/`s`: rotate the whole
+  cube +90/−90 degrees as viewed from below, lid open. `R`/`r`: rotate the bottom
+  layer +90/−90, lid closed then released, holder overshoot and settle, lid open.
+  Holder starts at 0 and must stay in −1..+1 quarter turns. The browser uses a
+  shortest-path orientation search for each requested quarter turn. It prioritizes
+  correctness over speed and can use more flips than the original converter.
+* 50Hz, 16-bit hardware PWM. Motion waits use wrap-safe `millis()` arithmetic;
+  BLE or browser event timing does not generate servo pulses. The same JSON
+  protocol is available on USB serial for diagnostics (115200 baud).
+
+## Automated checks
+
+```sh
+npm test
+PLAYWRIGHT_CHROME_PATH=/usr/bin/google-chrome npm run test:browser
+pio run --project-dir firmware
+```
+
+`npm test` compiles and runs the portable C++ core under ASan/UBSan (requires a
+C++17 compiler), tests calibration limits, corrupted/truncated/replayed uploads,
+framing overflow, motion order/delays, STOP throughout a move, zero-motion boot,
+and timer wraparound. It feeds browser-generated programs to the C++ engine.
+Browser tests cover local solving, a generated six-face camera stream, editing,
+cancellation, and mocked BLE. Physical BLE, NVS persistence on power cycle, and
+real-cube mechanical alignment remain hardware tests.

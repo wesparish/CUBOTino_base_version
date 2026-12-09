@@ -1,0 +1,148 @@
+#include "RobotCore.h"
+#include <cassert>
+#include <iostream>
+#include <limits>
+#include <vector>
+
+using namespace cubotino;
+struct Output { Servo servo; int us; };
+struct FakeIO : IO {
+  std::vector<Output> writes;
+  std::vector<std::string> events;
+  void write(Servo servo, int us) override {
+    assert(us == 0 || (us >= kMinUs && us <= kMaxUs));
+    writes.push_back({servo, us});
+  }
+  void event(const char* name) override { events.emplace_back(name); }
+};
+void finish(Engine& engine, uint32_t start = 0) {
+  for (uint32_t elapsed = 0; engine.busy() && elapsed < 1000000; elapsed += 50)
+    engine.tick(start + elapsed);
+  assert(!engine.busy());
+}
+void prepare(Engine& engine) {
+  engine.calibrated = true; assert(!engine.home()); finish(engine); assert(engine.homed);
+}
+
+void tests() {
+  static_assert(kLidPin == 23 && kCubePin == 22, "Do not reverse this build's wiring");
+  {
+    Config c;
+    assert(!validateConfig(c));
+    for (const auto& f : kFields) {
+      Config low = c, high = c;
+      low.*(f.member) = f.min - 1; high.*(f.member) = f.max + 1;
+      assert(validateConfig(low)); assert(validateConfig(high));
+    }
+    c.lidClose = c.lidOpen; assert(validateConfig(c));
+    c = Config{}; c.cubeCCW = c.cubeHome; assert(validateConfig(c));
+    c = Config{}; c.cubeHome = 560; assert(validateConfig(c));
+    c = Config{}; c.lidOpen = 1490; c.lidRelease = 100; assert(validateConfig(c));
+    c = Config{}; c.homeExtra = 200; c.cubeHome = 600; assert(validateConfig(c));
+  }
+  {
+    assert(checksum("hello") == 0x4f9f2cabu);
+    assert(validateProgram("")); assert(validateProgram("RR")); assert(validateProgram("ss"));
+    assert(validateProgram("FA")); assert(validateProgram(std::string(2049, 'F')));
+    assert(!validateProgram("RrSsFrR")); assert(!validateProgram(std::string(2048, 'F')));
+    Upload u;
+    assert(u.append(0,"F")); assert(u.commit()); assert(u.begin(0,0));
+    assert(!u.begin(3,checksum("RrF"))); assert(!u.append(0,"R"));
+    assert(u.append(0,"r")); assert(!u.active);
+    assert(!u.begin(3,checksum("RrF"))); assert(!u.append(0,"RrF")); assert(!u.commit());
+    assert(u.append(3,"F")); assert(u.commit());
+    u.clear(); assert(!u.committed); assert(u.data.empty());
+    assert(!u.begin(2,checksum("RR"))); assert(!u.append(0,"RR")); assert(u.commit());
+    assert(!u.active);
+    assert(!u.begin(1,0)); assert(!u.append(0,"F")); assert(u.commit());
+    assert(!u.begin(2,checksum("F"))); assert(!u.append(0,"F")); assert(u.commit());
+    assert(!u.begin(1,checksum("F"))); assert(u.append(0,"FF"));
+    assert(!u.begin(100,0)); assert(u.append(0,std::string(81,'F')));
+  }
+  {
+    LineReader<8> reader;
+    for (const char c : std::string("hello")) assert(reader.push(c) == LineReader<8>::Waiting);
+    assert(reader.push('\n') == LineReader<8>::Complete);
+    assert(std::string(reader.buffer.data()) == "hello");
+    for (int i = 0; i < 7; i++) reader.push('x');
+    assert(reader.push('x') == LineReader<8>::Oversized);
+    reader.push('F'); assert(reader.push('\n') == LineReader<8>::Waiting);
+    reader.push('o'); reader.push('k'); reader.push('\r');
+    assert(reader.push('\n') == LineReader<8>::Complete);
+    assert(std::string(reader.buffer.data()) == "ok");
+  }
+  {
+    FakeIO io; Engine e(io);
+    e.tick(0); e.tick(100000); assert(io.writes.empty()); // boot is motionless
+    assert(e.start("F")); assert(!e.homed);
+    assert(!e.jog(Servo::Lid,1500)); assert(e.home()); assert(e.jog(Servo::Cube,1500));
+    finish(e); assert(!e.homed);
+    assert(e.jog(Servo::Lid,499)); assert(e.jog(Servo::Cube,2501));
+    assert(!e.center()); finish(e);
+    assert(io.writes[io.writes.size()-2].us == 1500 && io.writes.back().us == 1500);
+  }
+  {
+    FakeIO io; Engine e(io);
+    assert(!e.home()); e.tick(0);
+    assert(io.writes.size() == 1 && io.writes[0].servo == Servo::Lid);
+    e.tick(e.config.lidMs - 1); assert(io.writes.size() == 1);
+    e.tick(e.config.lidMs); assert(io.writes.size() == 2 && io.writes[1].servo == Servo::Cube);
+    e.tick(e.config.lidMs + e.config.spinMs); assert(e.homed && !e.busy());
+    assert(e.start("F")); // still requires calibration even after home
+    e.calibrated = true;
+    assert(e.start("RR")); assert(e.homed && !e.busy()); // rejected atomically, no movement
+    assert(!e.start("F")); finish(e);
+    assert(e.done == 1 && io.events.back() == "complete");
+    assert(!e.homed); assert(e.start("F")); // consumed physical starting orientation
+  }
+  {
+    FakeIO io; Engine e(io); prepare(e); io.writes.clear();
+    assert(!e.start("Rr")); finish(e);
+    const auto& c = e.config;
+    const std::vector<int> expected = {
+      c.lidClose,c.lidClose-c.lidRelease,c.cubeCW,c.cubeCW-c.sideRelease,c.lidOpen,
+      c.lidClose,c.lidClose-c.lidRelease,c.cubeHome-c.homeExtra,c.cubeHome,c.lidOpen};
+    assert(io.writes.size() == expected.size());
+    for (std::size_t i=0;i<expected.size();++i) assert(io.writes[i].us == expected[i]);
+    assert(e.done == 2);
+    prepare(e); io.writes.clear(); assert(!e.start("rR")); finish(e);
+    assert(io.writes[2].us == c.cubeCCW);
+    assert(io.writes[7].us == c.cubeHome+c.homeExtra);
+  }
+  {
+    FakeIO io; Engine e(io); prepare(e); io.writes.clear();
+    assert(!e.start("SsF")); finish(e);
+    assert(io.writes.size()==6);
+    assert(io.writes[1].us==e.config.cubeCW-e.config.sideRelease);
+    assert(io.writes[3].us==e.config.cubeHome);
+    assert(io.writes[4].servo==Servo::Lid && io.writes[4].us==e.config.lidFlip);
+    assert(io.writes[5].us==e.config.lidOpen);
+  }
+  {
+    // Abort at every phase of a layer-turn pair. No tick can restart the queue.
+    for(uint32_t at=0;at<7500;at+=50) {
+      FakeIO io; Engine e(io); prepare(e);
+      assert(!e.start("RrF"));
+      for(uint32_t now=0;now<=at;now+=50) e.tick(now);
+      e.stop(); const auto count=io.writes.size();
+      assert(io.writes[count-1].us==0 && io.writes[count-2].us==0);
+      e.tick(at+100000); assert(io.writes.size()==count && !e.busy() && !e.homed);
+      assert(e.start("F"));
+    }
+  }
+  {
+    // The timer arithmetic must keep working through the 49-day millis wrap.
+    FakeIO io; Engine e(io); assert(!e.home());
+    finish(e,std::numeric_limits<uint32_t>::max()-300);
+    assert(e.homed && io.events.back()=="homed");
+  }
+  std::cout << "Native core assertions passed: config, upload, framing, boot, motion, abort, timer wrap\n";
+}
+int main(int argc, char** argv) {
+  if (argc == 2) {
+    FakeIO io; Engine e(io); prepare(e);
+    if (const char* error = e.start(argv[1])) { std::cerr << error; return 1; }
+    finish(e);
+    assert(e.done == std::strlen(argv[1]));
+  } else tests();
+}

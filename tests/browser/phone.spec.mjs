@@ -140,3 +140,62 @@ test('bad scans produce actionable errors and edits invalidate solutions',async(
   await page.getByRole('button',{name:'Validate & solve on phone'}).click();
   await expect(page.locator('#message')).toContainText('exactly 9');
 });
+
+test('disconnect rejects in-flight BLE request and reconnect restores controls',async({page})=>{
+  await installMockRobot(page);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#robot-status')).toContainText('Connected');
+  await page.evaluate(()=>{window.__robotDropCmd='hello';});
+  await page.getByRole('button',{name:'Read robot settings'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.length)).toBe(2);
+  await page.evaluate(()=>window.__disconnectRobot());
+  await expect(page.locator('#message')).toContainText('disconnected');
+  await expect(page.locator('#home')).toBeDisabled();
+  await page.evaluate(()=>{window.__robotDropCmd=null;});
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#robot-status')).toContainText('Connected');
+  await expect(page.locator('#home')).toBeEnabled();
+});
+
+test('unacknowledged BLE command times out without retrying movement',async({page})=>{
+  await installMockRobot(page);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#robot-status')).toContainText('Connected');
+  await page.clock.install();
+  await page.evaluate(()=>{window.__robotDropCmd='jog';});
+  await page.getByRole('button',{name:'Move selected servo'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.filter(r=>r.cmd==='jog').length)).toBe(1);
+  await page.clock.fastForward(10001);
+  await expect(page.locator('#message')).toContainText('did not acknowledge jog');
+  await expect(page.locator('#robot-status')).toContainText('Disconnected');
+  expect(await page.evaluate(()=>window.__requests.filter(r=>r.cmd==='jog').length)).toBe(1);
+});
+
+test('calibration errors are shown and movement tests require home/calibration',async({page})=>{
+  await installMockRobot(page);
+  await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#robot-status')).toContainText('Connected');
+  await expect(page.locator('#test-flip')).toBeDisabled();
+  await page.locator('#setting-lidOpen').fill('499');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect(page.locator('#message')).toContainText('500–2500');
+  expect(await page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').length)).toBe(0);
+  await page.locator('#setting-lidOpen').fill('1180');
+  await page.evaluate(()=>{window.__robotFailCmd='config';});
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect(page.locator('#message')).toContainText('Robot rejected command');
+  await page.evaluate(()=>{window.__robotFailCmd=null;});
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await page.getByRole('button',{name:'Mark calibration complete'}).click();
+  await expect(page.locator('#test-flip')).toBeDisabled();
+  await page.getByRole('button',{name:'Open lid + home holder'}).click();
+  await expect(page.locator('#test-flip')).toBeEnabled();
+  await page.getByRole('button',{name:'Test one flip'}).click();
+  await expect(page.locator('#robot-status')).toContainText('moving');
+  await expect(page.locator('#test-flip')).toBeDisabled();
+  await page.getByRole('button',{name:'STOP / release'}).click();
+  await expect(page.locator('#robot-status')).toContainText('stopped');
+});

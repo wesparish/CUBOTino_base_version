@@ -40,6 +40,8 @@ function controls() {
   for (const id of ['read-settings','save-settings','calibrated','home','center','jog'])
     $(id).disabled = !connected || moving;
   for (const button of $('position-tests').querySelectorAll('button')) button.disabled = !connected || moving;
+  for (const id of ['test-flip','test-spin','test-layer'])
+    $(id).disabled = !connected || moving || !robotState.calibrated || !robotState.homed;
 }
 function render() {
   for (const [f, face] of FACES.entries()) {
@@ -230,6 +232,10 @@ $('save-settings').onclick = () => action(async () => {
   updateRobot(await robot.request('config', { settings:values }));
 });
 $('calibrated').onclick = () => action(async () => updateRobot(await robot.request('calibrated')));
+for (const move of ['flip','spin','layer']) $(`test-${move}`).onclick = () => action(async () => {
+  plan=null;
+  await robot.request('test', { move });
+});
 $('run').onclick = () => action(async () => {
   if (!plan?.program || !robotState.homed || !robotState.calibrated) throw new Error('Calculate a solution, calibrate, and home the robot first.');
   const program=plan.program;
@@ -248,6 +254,6 @@ $('run').onclick = () => action(async () => {
   } finally { uploading=false; controls(); }
 });
 
-$('support').textContent = `${window.isSecureContext ? 'HTTPS/secure context ✓' : 'HTTPS required for live camera and Bluetooth.'} · ${navigator.bluetooth ? 'Web Bluetooth available ✓' : 'No Web Bluetooth here; use Android Chrome for robot control.'} Current MicroPython firmware cannot connect yet; browser-only tests work now.`;
+$('support').textContent = `${window.isSecureContext ? 'HTTPS/secure context ✓' : 'HTTPS required for live camera and Bluetooth.'} · ${navigator.bluetooth ? 'Web Bluetooth available ✓' : 'No Web Bluetooth here; use Android Chrome for robot control.'} Robot control requires the phone-first BLE firmware; the original MicroPython application does not support this connection.`;
 window.addEventListener('pagehide', () => { closeCamera(); robot.disconnect(); });
 orientation(); render(); controls();

@@ -52,6 +52,8 @@
       <label>Manual servo <select id="jog-servo"><option value="lid">Lid (D23)</option><option value="cube">Holder (D22)</option></select></label>
       <label>Target µs <input id="jog-us" type="number" min="500" max="2500" step="5" value="1500"></label><button id="jog">Move selected servo</button>
       <div class="buttons" id="position-tests"></div>
+      <div class="buttons"><button id="test-flip" disabled>Test one flip</button><button id="test-spin" disabled>Test spin out &amp; back</button><button id="test-layer" disabled>Test layer out &amp; back</button></div>
+      <p>Movement tests require saved calibration and homing. A layer test needs a cube in place to check layer alignment. Re-home and restore U-up/F-front orientation before solving.</p>
       <p id="calibration-status" role="status">Connect to read settings. No movement occurs on boot.</p>
     </section>
     <p id="message" role="alert"></p>

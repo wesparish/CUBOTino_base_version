@@ -20,7 +20,9 @@ export async function installMockRobot(page, options={}) {
       input+=new TextDecoder().decode(bytes);
       if(!input.endsWith('\n')) return;
       const req=JSON.parse(input); input=''; window.__requests.push(req);
+      if(window.__robotDropCmd===req.cmd) return;
       const reply={id:req.id};
+      if(window.__robotFailCmd===req.cmd) {reply.error='Robot rejected command';notify(reply);return;}
       if(req.cmd==='hello') Object.assign(reply,{protocol:badProtocol?99:1,settings});
       else if(req.cmd==='config') {Object.assign(settings,req.settings);state.calibrated=false; reply.settings=settings;}
       else if(req.cmd==='calibrated') state.calibrated=true;
@@ -38,6 +40,9 @@ export async function installMockRobot(page, options={}) {
       } else if(req.cmd==='start') {
         if(!committed || !state.homed || !state.calibrated) reply.error='not ready';
         else {state.busy=true;state.homed=false;state.total=program.length;}
+      } else if(req.cmd==='test') {
+        if(!state.homed || !state.calibrated) reply.error='not ready';
+        else {state.busy=true;state.homed=false;state.total=req.move==='flip'?1:2;}
       } else if(req.cmd==='stop') {
         state.busy=false;state.homed=false;committed=false;reply.event='stopped';
       }

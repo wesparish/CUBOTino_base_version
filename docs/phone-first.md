@@ -41,18 +41,19 @@ All image sampling, classification, and solving happen on the phone. Camera
 images are not uploaded or stored. The page currently does not persist scans
 or implement offline caching. Keep the tab open to retain captures and tables.
 
-## Robot integration contract (firmware follows)
+## Robot integration
 
 The page already has a BLE client, progress display, calibration form, and
-buffered-program upload UI. These are **not hardware-validated**. The firmware
-must implement protocol 1 before they can work. It uses the custom BLE GATT
+buffered-program upload UI. These are **not hardware-validated**. The C++
+[firmware](../firmware/README.md) implements protocol 1 and compiles for the ESP32;
+it must be flashed before robot controls work. It uses the custom BLE GATT
 service `e35b1000-75bb-4e92-87c0-10aabeef0001`, RX `...1001...`, TX `...1002...`.
 
 Requests are newline-terminated JSON with an integer `id` and `cmd`. Replies
 echo the `id`, or include `error`. Notifications can contain partial lines;
 the client fragments writes to 20 bytes and reassembles replies. Commands:
 `hello`, `stop`, `home`, `center`, `jog`, `config`, `calibrated`, `begin`,
-`data`, `commit`, `start`. Programs are ASCII `F` (front falls to bottom),
+`data`, `commit`, `start`, `test`. Programs are ASCII `F` (front falls to bottom),
 `S`/`s` (whole-cube +90/−90 viewed from below), `R`/`r` (bottom layer +90/−90).
 The browser searches the orientation/holder-position graph so the holder
 remains within −90…+90 degrees. Programs start at holder home, original U up,
@@ -71,10 +72,14 @@ then load the cube. Do not use free-shaft centering with the mechanism fitted.
 
 ## Development
 
-No build step or package install is necessary:
+The site itself has no build step. Core tests require Node 20+ and a C++17
+compiler (the firmware core runs under ASan/UBSan); browser tests use Playwright:
 
 ```sh
 npm test
+npm ci
+npx playwright install chromium
+npm run test:browser
 npm run serve
 ```
 
