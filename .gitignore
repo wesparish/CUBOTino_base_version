@@ -3,3 +3,7 @@ CubesDataLog/
 CubesStatusPictures/
 twophase/
 *_backup.txt
+firmware/.pio/
+node_modules/
+test-results/
+playwright-report/

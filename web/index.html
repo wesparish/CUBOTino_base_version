@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#152231">
+  <title>CUBOTino · Phone first</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header><h1>CUBOTino</h1><p>Scan on your phone. Solve here. Move over Bluetooth.</p></header>
+  <main>
+    <section aria-labelledby="connection-title">
+      <h2 id="connection-title">1 · Connect</h2>
+      <p id="support"></p>
+      <div class="buttons"><button id="connect">Connect robot</button><button id="disconnect" disabled>Disconnect</button><button id="stop" class="danger" disabled>STOP / release</button></div>
+      <p id="robot-status" role="status">Not connected. Scanning and solving work without a robot.</p>
+      <progress id="progress" value="0" max="1" aria-label="Robot progress"></progress>
+    </section>
+
+    <section aria-labelledby="scan-title">
+      <h2 id="scan-title">2 · Scan the cube</h2>
+      <p>Choose a fixed reference: normally <b>U = white, F = green</b>. Capture U, R, F, D, L, B without twisting any layers. Each face is viewed straight on.</p>
+      <label>Face to capture <select id="face"></select></label>
+      <p id="orientation" class="hint"></p>
+      <div class="camera"><video id="video" autoplay playsinline muted></video><div id="camera-guide" aria-hidden="true"></div></div>
+      <div class="buttons"><button id="camera-start">Open rear camera</button><button id="capture" disabled>Capture face</button><button id="camera-stop">Close camera</button><button id="rotate">Rotate captured face ↻</button></div>
+      <p id="captured">No faces captured.</p>
+      <div id="sample-preview" aria-label="Latest sampled face"></div>
+      <div class="buttons"><button id="classify">Classify six faces</button><button id="reset">Clear scan</button><button id="solved">Load solved cube (demo)</button><button id="scrambled">Load scrambled cube (demo)</button></div>
+      <p>Use even light; avoid glare and the center logo. Align the face inside the guide. Color recognition uses the six centers as references; inspect and correct the result below.</p>
+      <label>Paint color <select id="paint"></select></label>
+      <div id="cube-net" class="cube-net" aria-label="Editable cube net"></div>
+      <details><summary>Paste a 54-letter cube state (URFDLB order)</summary><textarea id="facelets" maxlength="54" rows="3" aria-label="Cube state"></textarea><button id="apply-state">Apply state</button></details>
+    </section>
+
+    <section aria-labelledby="solve-title">
+      <h2 id="solve-title">3 · Calculate &amp; run</h2>
+      <div class="buttons"><button id="solve">Validate &amp; solve on phone</button><button id="cancel-solve" disabled>Cancel calculation</button></div>
+      <p id="solution-status" role="status">No solution calculated.</p><pre id="solution"></pre>
+      <p><b>Before loading the cube:</b> use “Open lid + home holder” below. Wait for the robot to report “homed”, then place the cube with the original U face up and F face toward you.</p>
+      <button id="run" disabled>Send &amp; execute solution</button>
+      <p>Keep this tab visible during movement. STOP releases PWM; it does not undo moves. After an interruption, re-home with the cube removed and scan again.</p>
+    </section>
+
+    <section aria-labelledby="calibration-title">
+      <h2 id="calibration-title">Calibration</h2>
+      <p>Units are microseconds (µs), not degrees. Pin assignments: <b>lid D23 · holder D22</b>. Initial values are only starting points; tune to your assembly before solving.</p>
+      <div class="buttons"><button id="read-settings">Read robot settings</button><button id="home">Open lid + home holder</button><button id="center">Center free shafts</button></div>
+      <p>Center free shafts only when disconnected from the mechanism. For fitted parts, test individual positions with the cube removed first.</p>
+      <div id="settings"></div>
+      <div class="buttons"><button id="save-settings">Save settings to robot</button><button id="calibrated">Mark calibration complete</button></div>
+      <label>Manual servo <select id="jog-servo"><option value="lid">Lid (D23)</option><option value="cube">Holder (D22)</option></select></label>
+      <label>Target µs <input id="jog-us" type="number" min="500" max="2500" step="5" value="1500"></label><button id="jog">Move selected servo</button>
+      <div class="buttons" id="position-tests"></div>
+      <p id="calibration-status" role="status">Connect to read settings. No movement occurs on boot.</p>
+    </section>
+    <p id="message" role="alert"></p>
+  </main>
+  <footer>Experimental phone-first branch · Camera images stay on your phone · No backend or APK</footer>
+  <script src="./vendor/cube.js"></script><script type="module" src="./app.mjs"></script>
+</body>
+</html>
