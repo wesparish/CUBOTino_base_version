@@ -1,12 +1,14 @@
 export async function installMockRobot(page, options={}) {
-  await page.addInitScript(({badProtocol=false,legacySettings=false}={})=>{
+  await page.addInitScript(({badProtocol=false,legacySettings=false,previousSettings=false}={})=>{
     const service='e35b1000-75bb-4e92-87c0-10aabeef0001';
     const state={calibrated:false,homed:false,busy:false,done:0,total:0};
+    if(!legacySettings && !previousSettings) Object.assign(state,{positionKnown:false,holderPosition:0});
     const settings={lidOpen:1180,lidClose:1500,lidFlip:650,lidRelease:0,cubeHome:1500,cubeCCW:550,cubeCW:2450,sideRelease:50,homeExtra:50,lidMs:800,flipMs:1000,spinMs:1100,rotateMs:1200,releaseMs:200};
     if(!legacySettings) settings.settleMs=750;
+    if(!legacySettings && !previousSettings) settings.lidAccel=6000;
     const tx=new EventTarget();
     tx.startNotifications=async()=>tx;
-    let input='', program='', expected=0, hash=0, committed=false;
+    let input='', program='', expected=0, hash=0, committed=false, testEnd=0;
     window.__requests=[]; window.__writes=[];
     function notify(message) {
       const bytes=new TextEncoder().encode(JSON.stringify({...message,state:{...state}})+'\n');
@@ -16,6 +18,11 @@ export async function installMockRobot(page, options={}) {
       }
     }
     window.__robotNotify=notify;
+    window.__finishTest=()=>{
+      state.busy=false;
+      if('positionKnown' in state) {state.positionKnown=true;state.holderPosition=testEnd;}
+      notify({event:'positionKnown' in state ? 'tested' : 'complete'});
+    };
     const rx={writeValueWithResponse:async bytes=>{
       window.__writes.push(bytes.length);
       input+=new TextDecoder().decode(bytes);
@@ -25,10 +32,20 @@ export async function installMockRobot(page, options={}) {
       const reply={id:req.id};
       if(window.__robotFailCmd===req.cmd) {reply.error='Robot rejected command';notify(reply);return;}
       if(req.cmd==='hello') Object.assign(reply,{protocol:badProtocol?99:1,settings});
-      else if(req.cmd==='config') {Object.assign(settings,req.settings);state.calibrated=false; reply.settings=settings;}
+      else if(req.cmd==='config') {
+        const positionKeys=['lidOpen','lidClose','lidFlip','lidRelease','cubeHome','cubeCCW','cubeCW','sideRelease','homeExtra'];
+        if(positionKeys.some(k=>req.settings[k]!==settings[k])) {
+          state.calibrated=false;state.homed=false;
+          if('positionKnown' in state) state.positionKnown=false;
+        }
+        Object.assign(settings,req.settings);reply.settings=settings;
+      }
       else if(req.cmd==='calibrated') state.calibrated=true;
-      else if(req.cmd==='home') state.homed=true;
-      else if(req.cmd==='jog') {state.homed=false;}
+      else if(req.cmd==='home') {
+        state.homed=true;
+        if('positionKnown' in state) {state.positionKnown=true;state.holderPosition=0;}
+      }
+      else if(req.cmd==='jog') {state.homed=false;if('positionKnown' in state) state.positionKnown=false;}
       else if(req.cmd==='begin') {program='';committed=false;expected=req.length;hash=req.hash;}
       else if(req.cmd==='data') {
         if(req.offset!==program.length) reply.error='offset mismatch';
@@ -40,12 +57,19 @@ export async function installMockRobot(page, options={}) {
         else committed=true;
       } else if(req.cmd==='start') {
         if(!committed || !state.homed || !state.calibrated) reply.error='not ready';
-        else {state.busy=true;state.homed=false;state.total=program.length;}
+        else {state.busy=true;state.homed=false;state.total=program.length;if('positionKnown' in state) state.positionKnown=false;}
       } else if(req.cmd==='test') {
-        if(!state.homed || !state.calibrated) reply.error='not ready';
-        else {state.busy=true;state.homed=false;state.total=req.move==='flip'?1:2;}
+        const known=state.positionKnown??state.homed, pos=state.holderPosition??0;
+        const direction=req.move.endsWith('CCW')?-1:req.move.endsWith('CW')?1:0;
+        testEnd=pos+direction;
+        if(!known || !state.calibrated || Math.abs(testEnd)>1) reply.error='not ready';
+        else {
+          state.busy=true;state.homed=false;state.total=['spin','layer'].includes(req.move)?2:1;
+          if('positionKnown' in state) state.positionKnown=false;
+        }
       } else if(req.cmd==='stop') {
         state.busy=false;state.homed=false;committed=false;reply.event='stopped';
+        if('positionKnown' in state) state.positionKnown=false;
       }
       notify(reply);
     }};
@@ -66,6 +90,8 @@ export async function installMockRobot(page, options={}) {
       disconnect:()=>{
         if(device.gatt.connected) {
           device.gatt.connected=false;
+          state.busy=false;state.homed=false;committed=false;
+          if('positionKnown' in state) state.positionKnown=false;
           device.dispatchEvent(new Event('gattserverdisconnected'));
         }
       }

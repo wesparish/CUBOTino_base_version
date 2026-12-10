@@ -238,3 +238,99 @@ test('new webpage saves original fields to older firmware without sending unsupp
   expect(values).not.toHaveProperty('settleMs');
   expect(Object.keys(values)).toHaveLength(14);
 });
+
+test('acceleration slider saves without discarding known position or calibration',async({page})=>{
+  await installMockRobot(page);await page.goto('/');
+  const slider=page.locator('#setting-lidAccel');
+  await expect(slider).toHaveAttribute('type','range');await expect(slider).toBeDisabled();
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(slider).toBeEnabled();await expect(slider).toHaveValue('6000');
+  await page.getByRole('button',{name:'Mark calibration complete'}).click();
+  await page.getByRole('button',{name:'Open lid + home holder'}).click();
+  await expect(page.locator('#test-flip')).toBeEnabled();
+  await slider.focus();await slider.press('Home');
+  await expect(slider).toHaveValue('0');
+  await expect(page.locator('#acceleration-value')).toContainText('Off');
+  await slider.press('ArrowRight');await expect(slider).toHaveValue('500');
+  await expect(page.locator('#acceleration-value')).toContainText('500 µs/s²');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').at(-1)?.settings.lidAccel)).toBe(500);
+  await expect(page.locator('#test-flip')).toBeEnabled();
+  await expect(page.locator('#robot-status')).toContainText('calibrated');
+  await page.getByRole('button',{name:'Test one flip'}).click();
+  await expect(slider).toBeDisabled();
+  await page.evaluate(()=>window.__finishTest());
+  await expect(slider).toBeEnabled();await expect(page.locator('#test-flip')).toBeEnabled();
+  // Mechanical-position edits still invalidate tracking and calibration.
+  await page.locator('#setting-lidClose').fill('1570');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect(page.locator('#test-flip')).toBeDisabled();
+  await expect(page.locator('#robot-status')).toContainText('calibration needed');
+});
+
+test('completed flips can repeat without homing but STOP invalidates testing position',async({page})=>{
+  await installMockRobot(page);await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await page.getByRole('button',{name:'Mark calibration complete'}).click();
+  await page.getByRole('button',{name:'Open lid + home holder'}).click();
+  for(let n=0;n<3;n++) {
+    await expect(page.locator('#test-flip')).toBeEnabled();
+    await page.getByRole('button',{name:'Test one flip'}).click();
+    await expect(page.locator('#test-flip')).toBeDisabled();
+    await page.evaluate(()=>window.__finishTest());
+    await expect(page.locator('#solution-status')).toContainText('Movement test complete');
+  }
+  const requests=await page.evaluate(()=>window.__requests);
+  expect(requests.filter(r=>r.cmd==='home')).toHaveLength(1);
+  expect(requests.filter(r=>r.cmd==='test')).toHaveLength(3);
+  await expect(page.locator('#run')).toBeDisabled();
+  await page.getByRole('button',{name:'STOP / release'}).click();
+  await expect(page.locator('#test-flip')).toBeDisabled();
+  await page.getByRole('button',{name:'Open lid + home holder'}).click();
+  await expect(page.locator('#test-flip')).toBeEnabled();
+  await page.getByRole('button',{name:'Disconnect',exact:true}).click();
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#test-flip')).toBeDisabled();
+});
+
+test('single-direction controls disable at travel limits and enable the return direction',async({page})=>{
+  await installMockRobot(page);await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await page.getByRole('button',{name:'Mark calibration complete'}).click();
+  await page.getByRole('button',{name:'Open lid + home holder'}).click();
+  async function perform(id) {
+    await page.locator(id).click();await expect(page.locator('#robot-status')).toContainText('moving');
+    await page.evaluate(()=>window.__finishTest());
+    await expect(page.locator('#robot-status')).toContainText('tested');
+  }
+  await perform('#test-spinCW');
+  await expect(page.locator('#test-spinCW')).toBeDisabled();
+  await expect(page.locator('#test-layerCW')).toBeDisabled();
+  await expect(page.locator('#test-spinCCW')).toBeEnabled();
+  await expect(page.locator('#robot-status')).toContainText('holder 90°');
+  await perform('#test-spin'); // Out-and-back remains valid from the CW edge.
+  await expect(page.locator('#robot-status')).toContainText('holder 90°');
+  await perform('#test-spinCCW');await perform('#test-layerCCW');
+  await expect(page.locator('#robot-status')).toContainText('holder -90°');
+  await expect(page.locator('#test-spinCCW')).toBeDisabled();
+  await expect(page.locator('#test-layerCCW')).toBeDisabled();
+  await expect(page.locator('#test-layerCW')).toBeEnabled();
+  expect(await page.evaluate(()=>window.__requests.filter(r=>r.cmd==='home').length)).toBe(1);
+});
+
+test('v0.1.2 firmware retains dwell support but does not receive acceleration or single-step tests',async({page})=>{
+  await installMockRobot(page,{previousSettings:true});await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#setting-settleMs')).toBeEnabled();
+  await expect(page.locator('#setting-lidAccel')).toBeDisabled();
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').length)).toBe(1);
+  const values=await page.evaluate(()=>window.__requests.find(r=>r.cmd==='config').settings);
+  expect(Object.keys(values)).toHaveLength(15);expect(values.settleMs).toBe(750);expect(values).not.toHaveProperty('lidAccel');
+  await page.getByRole('button',{name:'Mark calibration complete'}).click();
+  await page.getByRole('button',{name:'Open lid + home holder'}).click();
+  await expect(page.locator('#test-flip')).toBeEnabled();
+  await expect(page.locator('#test-spinCW')).toBeDisabled();
+  await page.getByRole('button',{name:'Test one flip'}).click();await page.evaluate(()=>window.__finishTest());
+  await expect(page.locator('#test-flip')).toBeDisabled();
+});

@@ -45,6 +45,8 @@ void addState(JsonDocument& message) {
   auto state = message["state"].to<JsonObject>();
   state["busy"] = engine.busy();
   state["homed"] = engine.homed;
+  state["positionKnown"] = engine.positionKnown;
+  state["holderPosition"] = engine.holderPosition();
   state["calibrated"] = engine.calibrated;
   state["done"] = engine.done;
   state["total"] = engine.total;
@@ -68,13 +70,14 @@ void settingsJson(JsonObject target, const Config& config) {
   for (const auto& field : kFields) target[field.name] = config.*(field.member);
 }
 const char* readConfig(JsonVariantConst source, Config& result, bool allowLegacy = false) {
-  const bool legacy = allowLegacy && source.size() == kFields.size() - 1 && source["settleMs"].isNull();
-  if (!source.is<JsonObjectConst>() || (source.size() != kFields.size() && !legacy))
-    return "Send all 15 calibration settings";
+  const bool original = allowLegacy && source.size() == 14 && source["settleMs"].isNull() && source["lidAccel"].isNull();
+  const bool previous = allowLegacy && source.size() == 15 && source["lidAccel"].isNull();
+  if (!source.is<JsonObjectConst>() || (source.size() != kFields.size() && !original && !previous))
+    return "Send all 16 calibration settings";
   for (const auto& field : kFields) {
-    // Old saved records gain the default dwell; old clients retain the current
-    // dwell when saving their original fourteen settings.
-    if (legacy && field.member == &Config::settleMs) continue;
+    // Saved records gain defaults; older clients preserve current new fields.
+    if ((original && field.member == &Config::settleMs) ||
+        ((original || previous) && field.member == &Config::lidAccel)) continue;
     if (!source[field.name].is<int>()) return "Calibration settings must be integers";
     result.*(field.member) = source[field.name].as<int>();
   }
@@ -83,7 +86,7 @@ const char* readConfig(JsonVariantConst source, Config& result, bool allowLegacy
 bool persist(const Config& config, bool calibrated) {
   if (!storageAvailable) return false;
   JsonDocument record;
-  record["version"] = 2;
+  record["version"] = 3;
   record["calibrated"] = calibrated;
   settingsJson(record["settings"].to<JsonObject>(), config);
   String text;
@@ -97,9 +100,11 @@ void loadSettings() {
   JsonDocument record;
   Config candidate;
   if (saved.length() && !deserializeJson(record, saved) &&
-      (record["version"] == 1 || record["version"] == 2) &&
+      ((record["version"] == 1 && record["settings"].size() == 14) ||
+       (record["version"] == 2 && record["settings"].size() == 15) ||
+       (record["version"] == 3 && record["settings"].size() == 16)) &&
       record["calibrated"].is<bool>() &&
-      !readConfig(record["settings"], candidate, record["version"] == 1)) {
+      !readConfig(record["settings"], candidate, record["version"] != 3)) {
     engine.config = candidate;
     engine.calibrated = record["calibrated"].as<bool>();
   }
@@ -149,8 +154,8 @@ void handle(const char* line) {
     upload.clear(); engine.stop();
   } else if (cmd == "hello") {
     response["protocol"] = 1;
-    response["firmware"] = "phone-first-0.1.2";
-    response["settingsVersion"] = 2;
+    response["firmware"] = "phone-first-0.1.3";
+    response["settingsVersion"] = 3;
     response["lidPin"] = kLidPin; response["cubePin"] = kCubePin;
     settingsJson(response["settings"].to<JsonObject>(), engine.config);
   } else if (engine.busy()) {
@@ -166,9 +171,12 @@ void handle(const char* line) {
   } else if (cmd == "config") {
     Config candidate = engine.config;
     error = readConfig(request["settings"], candidate, true);
-    if (!error && !persist(candidate, false)) error = "Could not save settings to flash";
+    const bool positionsUnchanged = samePositions(candidate, engine.config);
+    const bool calibrated = engine.calibrated && positionsUnchanged;
+    if (!error && !persist(candidate, calibrated)) error = "Could not save settings to flash";
     if (!error) {
-      upload.clear(); engine.config = candidate; engine.calibrated = false; engine.homed = false;
+      upload.clear(); engine.config = candidate; engine.calibrated = calibrated;
+      if (!positionsUnchanged) engine.invalidatePosition();
       settingsJson(response["settings"].to<JsonObject>(), engine.config);
     }
   } else if (cmd == "calibrated") {
@@ -192,9 +200,13 @@ void handle(const char* line) {
     }
   } else if (cmd == "test") {
     const std::string move = request["move"] | "";
-    const char* program = move == "flip" ? "F" : move == "spin" ? "Ss" : move == "layer" ? "Rr" : nullptr;
-    if (!program) error = "Test must be flip, spin, or layer";
-    else { upload.clear(); error = engine.start(program); }
+    const char* program = move == "flip" ? "F"
+        : move == "spin" ? (engine.holderPosition() > 0 ? "sS" : "Ss")
+        : move == "layer" ? (engine.holderPosition() > 0 ? "rR" : "Rr")
+        : move == "spinCW" ? "S" : move == "spinCCW" ? "s"
+        : move == "layerCW" ? "R" : move == "layerCCW" ? "r" : nullptr;
+    if (!program) error = "Unknown movement test";
+    else { upload.clear(); error = engine.startTest(program); }
   } else {
     error = "Unknown command";
   }

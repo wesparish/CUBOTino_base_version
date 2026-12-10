@@ -18,8 +18,17 @@ const fields = [
   ['homeExtra','Holder home overtravel µs',0,200,50], ['lidMs','Lid open/close wait ms',200,3000,800],
   ['flipMs','Flip wait ms',200,3000,1000], ['spinMs','Spin wait ms',200,3000,1100],
   ['rotateMs','Layer turn wait ms',200,3000,1200], ['releaseMs','Release wait ms',50,1000,200],
-  ['settleMs','Flip settling dwell ms',0,5000,750]
+  ['settleMs','Flip settling dwell ms',0,5000,750],
+  ['lidAccel','Acceleration speed (lid)',0,50000,6000]
 ];
+const testMoves=['flip','spin','layer','spinCW','spinCCW','layerCW','layerCCW'];
+
+function updateAccelerationLabel() {
+  const value=Number($('setting-lidAccel').value);
+  const text=value ? `${value.toLocaleString()} µs/s²` : 'Off — instant position targets';
+  $('acceleration-value').value=text;
+  $('setting-lidAccel').setAttribute('aria-valuetext',text);
+}
 
 function message(text = '') { $('message').textContent = text; }
 function invalidate() {
@@ -41,9 +50,16 @@ function controls() {
   for (const id of ['read-settings','save-settings','calibrated','home','center','jog'])
     $(id).disabled = !connected || moving;
   for (const button of $('position-tests').querySelectorAll('button')) button.disabled = !connected || moving;
-  for (const id of ['test-flip','test-spin','test-layer'])
-    $(id).disabled = !connected || moving || !robotState.calibrated || !robotState.homed;
+  const known=robotState.positionKnown ?? robotState.homed;
+  for (const move of testMoves) {
+    const single=move.endsWith('CW'); // also matches CCW
+    const position=robotState.holderPosition;
+    const invalid=single && (typeof position!=='number' ||
+      (move.endsWith('CCW') ? position<=-1 : position>=1));
+    $(`test-${move}`).disabled = !connected || moving || !robotState.calibrated || !known || invalid;
+  }
   $('setting-settleMs').disabled = !connected || moving || !('settleMs' in settings);
+  $('setting-lidAccel').disabled = !connected || moving || !('lidAccel' in settings);
 }
 function render() {
   for (const [f, face] of FACES.entries()) {
@@ -85,8 +101,13 @@ for (const face of FACES) {
 }
 for (const [key,label,min,max,value] of fields) {
   const field = document.createElement('label'); field.textContent = label;
-  const input = document.createElement('input'); input.type = 'number'; input.id = `setting-${key}`;
+  const input = document.createElement('input'); input.type = key==='lidAccel' ? 'range' : 'number'; input.id = `setting-${key}`;
   Object.assign(input, { min, max, value, step:1 }); field.append(input); $('settings').append(field);
+  if(key==='lidAccel') {
+    input.step=500; field.className='acceleration-control';
+    const output=document.createElement('output');output.id='acceleration-value';output.setAttribute('for',input.id);
+    field.append(output);input.addEventListener('input',updateAccelerationLabel);updateAccelerationLabel();
+  }
 }
 for (const [key,label,servo] of [
   ['lidOpen','Test lid open','lid'], ['lidClose','Test lid close','lid'], ['lidFlip','Test lid flip','lid'],
@@ -200,17 +221,25 @@ function updateRobot(data) {
   if (data.settings) {
     settings = data.settings;
     for (const [key] of fields) if (key in settings) $(`setting-${key}`).value = settings[key];
+    updateAccelerationLabel();
+    $('acceleration-help').textContent = 'lidAccel' in settings
+      ? 'Lower non-zero acceleration is gentler; higher values reach speed sooner. 0 disables smoothing. Acceleration and braking are limited; lid targets update every 20ms. Save to apply. Timing/acceleration-only changes retain calibration and test position. The first command after boot/STOP has no known shaft position and cannot be ramped.'
+      : 'Lid acceleration and repeatable single-direction tests require firmware v0.1.3 or newer.';
     $('settle-help').textContent = 'settleMs' in settings
       ? 'After a flip, the lid moves to its open position (lifter below holder), waits for lid travel plus this extra dwell, then closes to seat the cube and reopens. Try 500–1000ms; 0 removes only the extra dwell.'
       : 'Flip settling dwell requires firmware v0.1.2 or newer. Existing settings can still be saved to this older firmware.';
   }
   $('progress').max = robotState.total || 1; $('progress').value = robotState.done || 0;
   if (robot.connected) {
-    $('robot-status').textContent = `${data.event || 'Connected'} · ${robotState.busy ? 'moving' : 'idle'} · ${robotState.homed ? 'homed' : 'not homed'} · ${robotState.calibrated ? 'calibrated' : 'calibration needed'}`;
+    const holder=robotState.positionKnown ? ` · holder ${robotState.holderPosition*90}°` : '';
+    $('robot-status').textContent = `${data.event || 'Connected'} · ${robotState.busy ? 'moving' : 'idle'} · ${robotState.homed ? 'homed' : 'not homed'} · ${robotState.calibrated ? 'calibrated' : 'calibration needed'}${holder}`;
     $('calibration-status').textContent = robotState.calibrated ? 'Settings calibrated on robot.' : 'Tune and save settings, then mark calibration complete.';
   }
-  if (data.event === 'stopped' || data.event === 'complete') {
-    plan = null; $('solution-status').textContent = data.event === 'complete' ? 'Robot program complete. Inspect the physical cube.' : 'Stopped. Re-home with cube removed and scan again.';
+  if (['stopped','complete','tested'].includes(data.event)) {
+    plan = null;
+    $('solution-status').textContent = data.event === 'complete' ? 'Robot program complete. Inspect the physical cube.'
+      : data.event === 'tested' ? 'Movement test complete. Valid test buttons can be used again; re-home before a full solve.'
+      : 'Stopped. Re-home with cube removed and scan again.';
   }
   controls();
 }
@@ -230,7 +259,7 @@ $('jog').onclick = () => action(async () => { await robot.request('jog', { servo
 $('save-settings').onclick = () => action(async () => {
   const values={};
   for (const [key,,min,max] of fields) {
-    if (key === 'settleMs' && !(key in settings)) continue;
+    if (['settleMs','lidAccel'].includes(key) && !(key in settings)) continue;
     const value=Number($(`setting-${key}`).value);
     if (!Number.isInteger(value) || value<min || value>max) throw new Error(`${key}: enter an integer ${min}–${max}.`);
     values[key]=value;
@@ -238,7 +267,7 @@ $('save-settings').onclick = () => action(async () => {
   updateRobot(await robot.request('config', { settings:values }));
 });
 $('calibrated').onclick = () => action(async () => updateRobot(await robot.request('calibrated')));
-for (const move of ['flip','spin','layer']) $(`test-${move}`).onclick = () => action(async () => {
+for (const move of testMoves) $(`test-${move}`).onclick = () => action(async () => {
   plan=null;
   await robot.request('test', { move });
 });

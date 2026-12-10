@@ -30,6 +30,9 @@ video { width:100%; height:100%; object-fit:cover; }
 .face-U { grid-column:2; grid-row:1; }.face-L { grid-column:1; grid-row:2; }.face-F { grid-column:2; grid-row:2; }.face-R { grid-column:3; grid-row:2; }.face-B { grid-column:4; grid-row:2; }.face-D { grid-column:2; grid-row:3; }
 #settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:.2rem; }
 #settings label { justify-content:space-between; }
+#settings .acceleration-control { grid-column:1 / -1; display:grid; grid-template-columns:1fr; gap:.5rem; }
+.acceleration-control input { width:100%; min-height:44px; }
+.acceleration-control output { color:#b8e1ff; }
 #message { color:#ffccc8; position:sticky; bottom:0; background:#101923; padding:.6rem; white-space:pre-wrap; }
 #message:empty { display:none; }
 pre,textarea { white-space:pre-wrap; overflow-wrap:anywhere; width:100%; }

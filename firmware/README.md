@@ -56,10 +56,12 @@ pause below addresses that transition and still needs a physical solve test.
    and `cubeCCW < cubeHome < cubeCW`. CW/CCW are from the servo's viewpoint.
 5. Tune the holder's end release and home overtravel so the cube's layers align.
    Tune lid close/release so it constrains the top two layers without binding.
-   Start with long delays. Save settings; each save clears the calibration flag.
+   Start with long delays. Saving changed position/release values clears the
+   calibration flag and known position; timing/acceleration-only saves retain them.
 6. Mark calibration complete. Home with the cube removed, then test one flip,
    spin out/back, and layer out/back (layer test with a cube), re-homing with
-   cube removed between tests. The browser enables these tests only when homed.
+   cube removed when homing is needed. On v0.1.3, completed tests retain a known
+   holder position so valid tests can repeat without homing between each one.
 7. Scan a cube, calculate, home with the cube removed, then load it with original
    U up and F toward you. Send the solution. Keep the phone tab visible. Test
    STOP/disconnect behavior before attempting a complete solve.
@@ -87,18 +89,22 @@ after any servo-power interruption too.
   bounded, and a transport overflow stops the engine. Notifications drain
   without blocking servo timing. BLE callbacks only enqueue commands.
 * `hello` returns `protocol:1`, firmware version, physical pins, settings/state.
+  In v0.1.3, state also includes `positionKnown` and `holderPosition` (-1/0/+1).
   `home` opens the lid then homes the holder. `center` positions free shafts.
   `jog` accepts `servo:"lid"|"cube"` and integer `us:500..2500`.
-* `config` accepts all 15 fields under `settings`, validates both individual
+* `config` accepts all 16 fields under `settings`, validates both individual
   ranges and release/overtravel relationships, and persists a versioned record.
-  An original 14-field client is also accepted, preserving the current
-  `settleMs` rather than resetting it. `hello` reports `settingsVersion:2`.
+  Original 14-field and v0.1.2 15-field clients are also accepted, preserving
+  current new fields rather than resetting them. `hello` reports `settingsVersion:3`.
   `calibrated` persists the user's completed-calibration flag.
 * `begin` requires `length:1..2048` and unsigned `hash` (FNV-1a); `data` requires
   exact `offset` and an ASCII `data` chunk of 1..80 actions; `commit` checks the
   entire buffer, checksum, action alphabet, and holder travel before arming it.
   `start` consumes the committed program once. Nothing moves during upload.
-* `test` accepts `move:"flip"|"spin"|"layer"`, using the same calibrated engine.
+* `test` accepts `move:"flip"|"spin"|"layer"|"spinCW"|"spinCCW"|"layerCW"|"layerCCW"`,
+  using the same calibrated engine. It starts from the tracked holder position,
+  rejects paths outside -1..+1 before issuing any movement, and emits `tested`
+  on completion. Out-and-back tests reverse their order at the CW endpoint.
   `stop` always discards the program and releases PWM.
 * `F`: flip, retract to **lidOpen** (lid clear, lifter below holder), wait for
   travel plus **settleMs**, then close gently to square the landed cube, apply
@@ -129,12 +135,47 @@ to **1200µs**. Actual settling must be checked on the robot; a timed dwell is n
 position/cube-presence feedback and does not slow the servo's travel itself.
 
 Old version-1 NVS records load all fourteen original settings and the calibration
-flag unchanged, adding the 750ms dwell in RAM. The next settings save writes a
-version-2 record including the dwell. As before, saving settings clears the
-calibration flag; mark complete again after checking the flip. Cached old pages
-can still save fourteen fields without overwriting the new dwell. New pages
-disable the dwell field when connected to older firmware instead of sending an
-unsupported field.
+flag unchanged, adding the 750ms dwell in RAM. Version-2 records retain their
+saved dwell. In v0.1.3, the next settings save writes version 3 including lid
+acceleration. Cached old pages can save their original fields without overwriting
+new ones. New pages disable unsupported controls on older firmware.
+
+### Lid acceleration and repeatable tests (v0.1.3)
+
+**Acceleration speed (lid)** is a slider in the phone calibration settings.
+The default is **6000 pulse-µs/s²**; lower non-zero values are gentler, higher
+values get up to speed sooner, and **0 disables profiling**. Range: 0–50000,
+with 500-unit slider steps. It applies to both acceleration and braking. A
+rest-to-rest trapezoid uses a high 5000µs/s velocity ceiling; short moves use a
+triangle and may not reach that ceiling. This is not a torque controller or a
+jerk-limited S-curve, and the actual shaft position is not measured. Holder
+motion remains direct for this first experiment.
+
+While the previous commanded lid position is known, the ESP32 sends intermediate
+targets at 20ms intervals and finishes exactly at the calibrated target. All
+existing waits, including the gravity-settling dwell, begin **after** the
+trajectory finishes. This makes moves longer than the old instant-target code;
+the waits remain additional mechanical settling allowances.
+
+After boot or STOP/disconnect, the physical position cannot be measured and may
+have changed while PWM was off. The first position command therefore goes
+directly to its target, without pretending it can ramp from a known position.
+Home with the cube removed to establish the starting position. No movement is
+commanded at boot itself. STOP immediately releases PWM and cancels the profile;
+it does not follow the braking ramp.
+
+Home once, load the cube, then use **Test one flip** repeatedly. Single-step spin
+and layer buttons move one quarter-turn and gray out at their respective travel
+limits; the firmware independently enforces those limits. Completed tests retain
+`positionKnown`, not `homed`: the latter is reserved for the original cube
+orientation required by a full solve. A full solve still requires removing the
+cube, homing, and restoring U-up/F-front orientation before loading.
+
+STOP, disconnect, manual jogs, and changed position/release calibration invalidate
+test position. Timing/acceleration-only saves while idle preserve calibration
+and position, so you can move the slider, save, and try another flip immediately.
+Version-1/2 settings records retain their original values/calibration flag and
+gain the 6000 acceleration default. Version-3 records persist all sixteen fields.
 
 ## Automated checks
 
@@ -150,6 +191,11 @@ framing overflow, motion order/delays, dwell at the lifter-clear position, STOP
 throughout a move/dwell, zero-motion boot, and timer wraparound. Dwell tests cover
 0, 500, 750, 1000, and 5000ms, including a wrapped timer and no early closure or
 holder rotation. It feeds browser-generated programs to the C++ engine.
+Profile tests measure velocity/acceleration bounds in both directions for short
+and long moves, exercise 20ms updates and timer wrap, check dwell-after-arrival,
+and ensure STOP cancels motion. Consecutive-test cases check both endpoints,
+back-to-back flips, rejected out-of-range moves, and the full-solve homing rule.
 Browser tests cover local solving, a generated six-face camera stream, editing,
-cancellation, and mocked BLE. Physical BLE, NVS persistence on power cycle, and
+cancellation, slider saves, position-aware test buttons, and mocked BLE. Physical
+acceleration behavior, NVS persistence on power cycle, and
 real-cube mechanical alignment remain hardware tests.

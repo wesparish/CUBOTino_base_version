@@ -21,6 +21,9 @@ void finish(Engine& engine, uint32_t start = 0) {
   assert(!engine.busy());
 }
 void prepare(Engine& engine) {
+  // Discrete sequencing tests assert exact step times; profile dynamics have
+  // separate tests below and CLI planner integration explicitly enables them.
+  engine.config.lidAccel = 0;
   engine.calibrated = true; assert(!engine.home()); finish(engine); assert(engine.homed);
 }
 
@@ -39,6 +42,12 @@ void tests() {
     c = Config{}; c.cubeHome = 560; assert(validateConfig(c));
     c = Config{}; c.lidOpen = 1490; c.lidRelease = 100; assert(validateConfig(c));
     c = Config{}; c.homeExtra = 200; c.cubeHome = 600; assert(validateConfig(c));
+    const Config original;
+    std::size_t index=0;
+    for(const auto& field:kFields) {
+      Config changed=original; changed.*(field.member)+=1;
+      assert(samePositions(original,changed)==(index++>=9));
+    }
   }
   {
     assert(checksum("hello") == 0x4f9f2cabu);
@@ -194,6 +203,90 @@ void tests() {
     }
   }
   {
+    // Velocity and acceleration bounds are measured independently from finite
+    // differences of the analytic trajectory, in both directions and for short
+    // triangle / long trapezoid moves. Integer targets stay monotonic/bounded.
+    for(const int accel:{500,6000,50000}) for(const int distance:{20,370,970,2000})
+      for(const int direction:{-1,1}) {
+        MotionProfile p;
+        const int from=direction>0?500:2500, to=from+direction*distance;
+        p.begin(from,to,accel);
+        assert(p.sample(0)==from && p.sample(p.durationMs())==to);
+        int previous=from;
+        for(uint32_t ms=1;ms<=p.durationMs();++ms) {
+          const int current=p.sample(ms);
+          assert(direction*(current-previous)>=0);
+          assert(current>=500 && current<=2500); previous=current;
+          const double velocity=(p.position(ms)-p.position(ms-1))*1000;
+          assert(std::abs(velocity)<=MotionProfile::kMaxVelocity+0.001);
+          if(ms>1) {
+            const double before=(p.position(ms-1)-p.position(ms-2))*1000;
+            assert(std::abs(velocity-before)*1000<=accel+0.01);
+          }
+        }
+        assert(p.sample(p.durationMs()+1000)==to);
+      }
+  }
+  {
+    // Engine emits small intermediate targets, honors 20ms updates, and waits
+    // after arrival. STOP aborts the profile rather than ramping down to a stop.
+    FakeIO io; Engine e(io); prepare(e); io.writes.clear(); e.config.lidAccel=6000;
+    assert(!e.jog(Servo::Lid,1570));
+    const uint32_t start=std::numeric_limits<uint32_t>::max()-100;
+    e.tick(start); assert(io.writes.empty());
+    e.tick(start+19); assert(io.writes.empty());
+    e.tick(start+20); assert(io.writes.size()==1 && io.writes.back().us>e.config.lidOpen && io.writes.back().us<1570);
+    e.stop(); const auto stopped=io.writes.size();
+    e.tick(start+100000); assert(io.writes.size()==stopped && !e.positionKnown);
+    // Re-engaging after release has no measured position: first target is direct.
+    assert(!e.jog(Servo::Lid,1200));e.tick(0);assert(io.writes.back().us==1200);
+    finish(e);
+    io.writes.clear();assert(!e.jog(Servo::Lid,1570));
+    MotionProfile p;p.begin(1200,1570,6000);
+    e.tick(0); e.tick(p.durationMs());
+    assert(io.writes.back().us==1570 && e.busy());
+    e.tick(p.durationMs()+999);assert(e.busy());
+    e.tick(p.durationMs()+1000);assert(!e.busy());
+    assert(!e.positionKnown);
+  }
+  {
+    // A slow trajectory must finish before the open-position dwell even starts.
+    FakeIO io; Engine e(io); prepare(e); io.writes.clear(); e.config.lidAccel=6000;
+    assert(!e.startTest("F"));
+    MotionProfile up,down;
+    up.begin(e.config.lidOpen,e.config.lidFlip,6000);
+    down.begin(e.config.lidFlip,e.config.lidOpen,6000);
+    e.tick(0);e.tick(up.durationMs());
+    const uint32_t retractAt=up.durationMs()+e.config.flipMs;
+    e.tick(retractAt);e.tick(retractAt+down.durationMs());
+    const auto atOpen=io.writes.size();assert(io.writes.back().us==e.config.lidOpen);
+    const uint32_t closeAt=retractAt+down.durationMs()+e.config.lidMs+e.config.settleMs;
+    e.tick(closeAt-1);assert(io.writes.size()==atOpen);
+    e.tick(closeAt);assert(io.writes.size()==atOpen); // starts ramp, no jump to close
+    e.tick(closeAt+20);assert(io.writes.back().us>e.config.lidOpen && io.writes.back().us<e.config.lidClose);
+    finish(e,closeAt+20);assert(e.positionKnown && !e.homed && io.events.back()=="tested");
+  }
+  {
+    FakeIO io; Engine e(io);
+    assert(e.startTest("F"));prepare(e);
+    for(int n=0;n<5;++n) {assert(!e.startTest("F"));finish(e);assert(e.positionKnown && !e.homed && e.holderPosition()==0);}
+    assert(!e.startTest("S"));finish(e);assert(e.holderPosition()==1);
+    auto count=io.writes.size();assert(e.startTest("S"));assert(e.startTest("R"));assert(io.writes.size()==count);
+    // Out/back can be reversed at the CW edge and returns to its starting point.
+    assert(!e.startTest("sS"));finish(e);assert(e.holderPosition()==1);
+    assert(!e.startTest("s"));finish(e);assert(e.holderPosition()==0);
+    assert(!e.startTest("r"));finish(e);assert(e.holderPosition()==-1);
+    count=io.writes.size();assert(e.startTest("s"));assert(e.startTest("r"));assert(io.writes.size()==count);
+    assert(!e.startTest("R"));finish(e);assert(e.holderPosition()==0);
+    assert(e.start("F")); // Test moves do not establish a solver's cube orientation.
+    e.stop();assert(!e.positionKnown && e.startTest("F"));
+    prepare(e);assert(!e.jog(Servo::Lid,1200));finish(e);assert(e.startTest("F"));
+    prepare(e);e.invalidatePosition();assert(e.startTest("F"));
+    assert(validateProgram("S",1));assert(!validateProgram("s",1));
+    assert(validateProgram("s",-1));assert(!validateProgram("S",-1));
+    assert(validateProgram("F",2));
+  }
+  {
     // The timer arithmetic must keep working through the 49-day millis wrap.
     FakeIO io; Engine e(io); assert(!e.home());
     finish(e,std::numeric_limits<uint32_t>::max()-300);
@@ -203,7 +296,7 @@ void tests() {
 }
 int main(int argc, char** argv) {
   if (argc == 2) {
-    FakeIO io; Engine e(io); prepare(e);
+    FakeIO io; Engine e(io); prepare(e);e.config.lidAccel=6000;
     if (const char* error = e.start(argv[1])) { std::cerr << error; return 1; }
     finish(e);
     assert(e.done == std::strlen(argv[1]));

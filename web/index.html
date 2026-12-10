@@ -49,12 +49,14 @@
       <p>Center free shafts only when disconnected from the mechanism. For fitted parts, test individual positions with the cube removed first.</p>
       <div id="settings"></div>
       <p id="settle-help">Flip settling dwell pauses with the lid open and lifter below the holder before closing on the cube. Connect to read the robot's setting.</p>
+      <p id="acceleration-help">Lid acceleration limits both speeding up and braking; the holder's movement is unchanged. Connect to read the setting.</p>
       <div class="buttons"><button id="save-settings">Save settings to robot</button><button id="calibrated">Mark calibration complete</button></div>
       <label>Manual servo <select id="jog-servo"><option value="lid">Lid (D23)</option><option value="cube">Holder (D22)</option></select></label>
       <label>Target µs <input id="jog-us" type="number" min="500" max="2500" step="5" value="1500"></label><button id="jog">Move selected servo</button>
       <div class="buttons" id="position-tests"></div>
       <div class="buttons"><button id="test-flip" disabled>Test one flip</button><button id="test-spin" disabled>Test spin out &amp; back</button><button id="test-layer" disabled>Test layer out &amp; back</button></div>
-      <p>Movement tests require saved calibration and homing. A layer test needs a cube in place to check layer alignment. Re-home and restore U-up/F-front orientation before solving.</p>
+      <div class="buttons"><button id="test-spinCW" disabled>Spin CW 90°</button><button id="test-spinCCW" disabled>Spin CCW 90°</button><button id="test-layerCW" disabled>Layer CW 90°</button><button id="test-layerCCW" disabled>Layer CCW 90°</button></div>
+      <p>Home once to establish position, then run valid tests back-to-back. Directions are viewed from below (the servo's viewpoint). Buttons gray out at travel limits. STOP, disconnect, manual jogs, or changed position settings require homing again. A layer test needs a cube in place. Remove the cube and re-home, then restore U-up/F-front orientation before a full solve.</p>
       <p id="calibration-status" role="status">Connect to read settings. No movement occurs on boot.</p>
     </section>
     <p id="message" role="alert"></p>

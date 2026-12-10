@@ -69,6 +69,8 @@ than old 10-bit duty counts. Starting values are not calibrated positions.
 
 For an assembled robot, home with no cube first, wait for the homed response,
 then load the cube. Do not use free-shaft centering with the mechanism fitted.
+Firmware v0.1.3 lets movement tests repeat from a known holder position; full
+solves still require homing and the original cube orientation.
 
 Firmware **v0.1.2** adds **Flip settling dwell ms** in calibration (default 750ms,
 range 0–5000ms). It pauses after the lifter retracts to the existing **Lid open**
@@ -78,6 +80,17 @@ the new field. Older firmware can still use the updated page, but this field is
 disabled. Saved position settings survive the firmware upgrade. See the
 [firmware notes](../firmware/README.md#flip-settling-adjustment-v012) for timing
 and settings migration details.
+
+Firmware **v0.1.3** adds the **Acceleration speed (lid)** slider. Lower non-zero
+values give gentler acceleration/braking (default 6000µs/s²); 0 restores instant
+position targets. Save to apply; timing-only changes no longer clear calibration
+or known test position. After one home, movement tests can repeat; single CW/CCW
+spin/layer buttons gray out at holder travel limits. Stop/disconnect or manual
+jogs require homing again. Position targets, dwell timings, and existing saved
+calibration survive the upgrade. See the
+[firmware notes](../firmware/README.md#lid-acceleration-and-repeatable-tests-v013)
+for first-command behavior and the distinction between known test position and
+a full solve's required cube orientation.
 
 ## Development
 
