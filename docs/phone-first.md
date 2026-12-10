@@ -70,6 +70,15 @@ than old 10-bit duty counts. Starting values are not calibrated positions.
 For an assembled robot, home with no cube first, wait for the homed response,
 then load the cube. Do not use free-shaft centering with the mechanism fitted.
 
+Firmware **v0.1.2** adds **Flip settling dwell ms** in calibration (default 750ms,
+range 0–5000ms). It pauses after the lifter retracts to the existing **Lid open**
+position, before closing to seat the cube. The lid's normal travel wait is added
+before the dwell. Refresh the page and reconnect after updating firmware to load
+the new field. Older firmware can still use the updated page, but this field is
+disabled. Saved position settings survive the firmware upgrade. See the
+[firmware notes](../firmware/README.md#flip-settling-adjustment-v012) for timing
+and settings migration details.
+
 ## Development
 
 The site itself has no build step. Core tests require Node 20+ and a C++17

@@ -1,8 +1,9 @@
 export async function installMockRobot(page, options={}) {
-  await page.addInitScript(({badProtocol=false}={})=>{
+  await page.addInitScript(({badProtocol=false,legacySettings=false}={})=>{
     const service='e35b1000-75bb-4e92-87c0-10aabeef0001';
     const state={calibrated:false,homed:false,busy:false,done:0,total:0};
     const settings={lidOpen:1180,lidClose:1500,lidFlip:650,lidRelease:0,cubeHome:1500,cubeCCW:550,cubeCW:2450,sideRelease:50,homeExtra:50,lidMs:800,flipMs:1000,spinMs:1100,rotateMs:1200,releaseMs:200};
+    if(!legacySettings) settings.settleMs=750;
     const tx=new EventTarget();
     tx.startNotifications=async()=>tx;
     let input='', program='', expected=0, hash=0, committed=false;

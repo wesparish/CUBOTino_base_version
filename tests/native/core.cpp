@@ -112,13 +112,14 @@ void tests() {
   {
     FakeIO io; Engine e(io); prepare(e); io.writes.clear();
     assert(!e.start("SsF")); finish(e);
-    assert(io.writes.size()==8);
+    assert(io.writes.size()==9);
     assert(io.writes[1].us==e.config.cubeCW-e.config.sideRelease);
     assert(io.writes[3].us==e.config.cubeHome);
     assert(io.writes[4].servo==Servo::Lid && io.writes[4].us==e.config.lidFlip);
-    assert(io.writes[5].us==e.config.lidClose);
-    assert(io.writes[6].us==e.config.lidClose-e.config.lidRelease);
-    assert(io.writes[7].us==e.config.lidOpen);
+    assert(io.writes[5].us==e.config.lidOpen);
+    assert(io.writes[6].us==e.config.lidClose);
+    assert(io.writes[7].us==e.config.lidClose-e.config.lidRelease);
+    assert(io.writes[8].us==e.config.lidOpen);
   }
   {
     // Regression: a flip followed by a spin must square/release the cube and
@@ -131,24 +132,29 @@ void tests() {
     e.tick(now); assert(io.writes.size()==1 && io.writes.back().us==600);
     now+=e.config.flipMs;
     e.tick(now-1); assert(io.writes.size()==1);
-    e.tick(now); assert(io.writes.back().us==1570);
+    e.tick(now); assert(io.writes.back().us==1200);
+    now+=e.config.lidMs+e.config.settleMs;
+    e.tick(now-1); assert(io.writes.size()==2 && io.writes.back().us==1200);
+    e.tick(now); assert(io.writes.size()==3 && io.writes.back().us==1570);
     now+=e.config.lidMs;
     e.tick(now); assert(io.writes.back().us==1550);
     now+=e.config.releaseMs;
     e.tick(now); assert(io.writes.back().us==1200);
     now+=e.config.lidMs;
     e.tick(now); // F completes; S explicitly holds lid open before spinning.
-    assert(e.done==1 && io.writes.size()==5);
+    assert(e.done==1 && io.writes.size()==6);
     for(const auto& write:io.writes) assert(write.servo==Servo::Lid);
     now+=e.config.lidMs;
-    e.tick(now-1); assert(io.writes.size()==5);
-    e.tick(now); assert(io.writes.size()==6 && io.writes.back().servo==Servo::Cube);
+    e.tick(now-1); assert(io.writes.size()==6);
+    e.tick(now); assert(io.writes.size()==7 && io.writes.back().servo==Servo::Cube);
     finish(e,now); assert(e.done==2 && io.events.back()=="complete");
   }
   {
     // STOP during flip, seating, release, or reopening must also prevent the
     // queued spin. No later tick may restart it.
-    for(uint32_t at=0;at<3600;at+=50) {
+    const Config config;
+    const uint32_t beforeSpin=config.flipMs+3*config.lidMs+config.settleMs+config.releaseMs;
+    for(uint32_t at=0;at<beforeSpin;at+=50) {
       FakeIO io; Engine e(io); prepare(e); io.writes.clear();
       assert(!e.start("FS"));
       for(uint32_t now=0;now<=at;now+=50) e.tick(now);
@@ -157,6 +163,22 @@ void tests() {
       assert(io.writes.size()==count && !e.busy() && !e.homed);
       for(const auto& write:io.writes)
         assert(write.servo!=Servo::Cube || write.us==0);
+    }
+  }
+  {
+    // Zero removes only the extra dwell; the lifter still retracts and is given
+    // travel time. A long dwell and millis wrap must not allow an early close.
+    for(const int dwell : {0,500,750,1000,5000}) {
+      FakeIO io; Engine e(io); prepare(e); io.writes.clear(); e.config.settleMs=dwell;
+      assert(!e.start("F"));
+      const uint32_t start=std::numeric_limits<uint32_t>::max()-500;
+      e.tick(start);
+      const uint32_t retracted=start+e.config.flipMs;
+      e.tick(retracted); assert(io.writes.size()==2 && io.writes.back().us==e.config.lidOpen);
+      const uint32_t closing=retracted+e.config.lidMs+dwell;
+      e.tick(closing-1); assert(io.writes.size()==2);
+      e.tick(closing); assert(io.writes.size()==3 && io.writes.back().us==e.config.lidClose);
+      finish(e,closing); assert(e.done==1);
     }
   }
   {

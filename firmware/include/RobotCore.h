@@ -19,6 +19,7 @@ struct Config {
   int cubeHome = 1500, cubeCCW = 550, cubeCW = 2450;
   int sideRelease = 50, homeExtra = 50;
   int lidMs = 800, flipMs = 1000, spinMs = 1100, rotateMs = 1200, releaseMs = 200;
+  int settleMs = 750;
 };
 
 struct Field {
@@ -26,7 +27,7 @@ struct Field {
   int Config::*member;
   int min, max;
 };
-constexpr std::array<Field, 14> kFields{{
+constexpr std::array<Field, 15> kFields{{
     {"lidOpen", &Config::lidOpen, 500, 2500},
     {"lidClose", &Config::lidClose, 500, 2500},
     {"lidFlip", &Config::lidFlip, 500, 2500},
@@ -41,6 +42,7 @@ constexpr std::array<Field, 14> kFields{{
     {"spinMs", &Config::spinMs, 200, 3000},
     {"rotateMs", &Config::rotateMs, 200, 3000},
     {"releaseMs", &Config::releaseMs, 50, 1000},
+    {"settleMs", &Config::settleMs, 0, 5000},
 }};
 
 inline const char* validateConfig(const Config& c) {
@@ -241,6 +243,9 @@ class Engine {
   void primitive(char op) {
     if (op == 'F') {
       add(Servo::Lid, config.lidFlip, config.flipMs);
+      // Lower the lifter below the holder without closing on the cube. Allow
+      // travel time first, then an additional gravity-settling dwell.
+      add(Servo::Lid, config.lidOpen, config.lidMs + config.settleMs);
       // Square the landed cube before any subsequent whole-cube spin. Merely
       // reopening can leave a loose cube twisted on a holder corner.
       add(Servo::Lid, config.lidClose, config.lidMs);

@@ -36,9 +36,10 @@ files. This firmware's NVS calibration is independent of those files.
 The compiler/native/browser tests do not replace testing your actual mechanism.
 The firmware has now been flashed onto the user's ESP32. USB status, centering,
 individual 1500/1700µs jogs, completion events, and STOP responses were checked.
-BLE discovery and a fragmented hello reply worked from the development computer,
-but that desktop link disconnected during subsequent testing. Phone BLE stability,
-NVS persistence across power cycles, and real-cube mechanics still need validation.
+The user verified phone BLE control, STOP, disconnect/reconnect, both layer-turn
+directions, home returns, and individual spin/flip tests. Calibration survived a
+firmware update. Full solves have ejected the cube during a flip; the settling
+pause below addresses that transition and still needs a physical solve test.
 
 1. Flash with servo power disconnected. Verify boot prints a JSON `boot` event
    with `busy:false`, `homed:false`; no PWM position is requested.
@@ -88,8 +89,10 @@ after any servo-power interruption too.
 * `hello` returns `protocol:1`, firmware version, physical pins, settings/state.
   `home` opens the lid then homes the holder. `center` positions free shafts.
   `jog` accepts `servo:"lid"|"cube"` and integer `us:500..2500`.
-* `config` requires all 14 fields under `settings`, validates both individual
+* `config` accepts all 15 fields under `settings`, validates both individual
   ranges and release/overtravel relationships, and persists a versioned record.
+  An original 14-field client is also accepted, preserving the current
+  `settleMs` rather than resetting it. `hello` reports `settingsVersion:2`.
   `calibrated` persists the user's completed-calibration flag.
 * `begin` requires `length:1..2048` and unsigned `hash` (FNV-1a); `data` requires
   exact `offset` and an ASCII `data` chunk of 1..80 actions; `commit` checks the
@@ -97,10 +100,11 @@ after any servo-power interruption too.
   `start` consumes the committed program once. Nothing moves during upload.
 * `test` accepts `move:"flip"|"spin"|"layer"`, using the same calibrated engine.
   `stop` always discards the program and releases PWM.
-* `F`: front face falls to bottom, lid closes gently to square the landed cube,
-  applies the configured close-release offset, then opens fully before the next
-  action. This seating sequence was added in firmware `phone-first-0.1.1` after
-  manual calibration showed a loose cube could catch on a holder corner.
+* `F`: flip, retract to **lidOpen** (lid clear, lifter below holder), wait for
+  travel plus **settleMs**, then close gently to square the landed cube, apply
+  the close-release offset, and reopen before the next action. Firmware
+  `phone-first-0.1.2` adds this gravity-settling pause; `v0.1.1` closed directly
+  after flipping. The holder stays stationary through the entire sequence.
   `S`/`s`: rotate the whole
   cube +90/−90 degrees as viewed from below, lid open. `R`/`r`: rotate the bottom
   layer +90/−90, lid closed then released, holder overshoot and settle, lid open.
@@ -110,6 +114,27 @@ after any servo-power interruption too.
 * 50Hz, 16-bit hardware PWM. Motion waits use wrap-safe `millis()` arithmetic;
   BLE or browser event timing does not generate servo pulses. The same JSON
   protocol is available on USB serial for diagnostics (115200 baud).
+
+### Flip settling adjustment (v0.1.2)
+
+In the phone calibration form, **Flip settling dwell ms** is an additional
+0–5000ms pause, default **750ms**. Try 500–1000ms initially. It is added **after**
+the `lidMs` travel allowance, not substituted for it. Setting it to zero removes
+only that extra pause; the lifter still retracts and gets its travel allowance.
+
+The pause position is the existing calibrated **lidOpen**, not a new midpoint
+between servo pulse endpoints. On this build that means flip **600µs**, retract
+to **1200µs**, wait **lidMs + settleMs**, close to **1570µs**, release, then return
+to **1200µs**. Actual settling must be checked on the robot; a timed dwell is not
+position/cube-presence feedback and does not slow the servo's travel itself.
+
+Old version-1 NVS records load all fourteen original settings and the calibration
+flag unchanged, adding the 750ms dwell in RAM. The next settings save writes a
+version-2 record including the dwell. As before, saving settings clears the
+calibration flag; mark complete again after checking the flip. Cached old pages
+can still save fourteen fields without overwriting the new dwell. New pages
+disable the dwell field when connected to older firmware instead of sending an
+unsupported field.
 
 ## Automated checks
 
@@ -121,8 +146,10 @@ pio run --project-dir firmware
 
 `npm test` compiles and runs the portable C++ core under ASan/UBSan (requires a
 C++17 compiler), tests calibration limits, corrupted/truncated/replayed uploads,
-framing overflow, motion order/delays, STOP throughout a move, zero-motion boot,
-and timer wraparound. It feeds browser-generated programs to the C++ engine.
+framing overflow, motion order/delays, dwell at the lifter-clear position, STOP
+throughout a move/dwell, zero-motion boot, and timer wraparound. Dwell tests cover
+0, 500, 750, 1000, and 5000ms, including a wrapped timer and no early closure or
+holder rotation. It feeds browser-generated programs to the C++ engine.
 Browser tests cover local solving, a generated six-face camera stream, editing,
 cancellation, and mocked BLE. Physical BLE, NVS persistence on power cycle, and
 real-cube mechanical alignment remain hardware tests.

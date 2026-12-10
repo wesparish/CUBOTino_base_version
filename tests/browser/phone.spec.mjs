@@ -199,3 +199,42 @@ test('calibration errors are shown and movement tests require home/calibration',
   await page.getByRole('button',{name:'STOP / release'}).click();
   await expect(page.locator('#robot-status')).toContainText('stopped');
 });
+
+test('flip settling dwell loads, validates, saves, and reads back from the robot',async({page})=>{
+  await installMockRobot(page);
+  await page.goto('/');
+  await expect(page.locator('#setting-settleMs')).toBeDisabled();
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#setting-settleMs')).toHaveValue('750');
+  await expect(page.locator('#setting-settleMs')).toBeEnabled();
+  await expect(page.locator('#settle-help')).toContainText('lifter below holder');
+  await page.locator('#setting-settleMs').fill('5001');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect(page.locator('#message')).toContainText('0–5000');
+  expect(await page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').length)).toBe(0);
+  await page.locator('#setting-settleMs').fill('1000');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').length)).toBe(1);
+  expect(await page.evaluate(()=>window.__requests.find(r=>r.cmd==='config').settings.settleMs)).toBe(1000);
+  await page.locator('#setting-settleMs').fill('500');
+  await page.getByRole('button',{name:'Read robot settings'}).click();
+  await expect(page.locator('#setting-settleMs')).toHaveValue('1000');
+  await page.locator('#setting-settleMs').fill('0');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').at(-1).settings.settleMs)).toBe(0);
+});
+
+test('new webpage saves original fields to older firmware without sending unsupported dwell',async({page})=>{
+  await installMockRobot(page,{legacySettings:true});
+  await page.goto('/');
+  await page.getByRole('button',{name:'Connect robot',exact:true}).click();
+  await expect(page.locator('#setting-settleMs')).toBeDisabled();
+  await expect(page.locator('#settle-help')).toContainText('firmware v0.1.2');
+  await page.locator('#setting-lidOpen').fill('1200');
+  await page.getByRole('button',{name:'Save settings to robot'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__requests.filter(r=>r.cmd==='config').length)).toBe(1);
+  const values=await page.evaluate(()=>window.__requests.find(r=>r.cmd==='config').settings);
+  expect(values.lidOpen).toBe(1200);
+  expect(values).not.toHaveProperty('settleMs');
+  expect(Object.keys(values)).toHaveLength(14);
+});

@@ -17,7 +17,8 @@ const fields = [
   ['cubeCW','Holder CW µs',500,2500,2450], ['sideRelease','Holder end release µs',0,200,50],
   ['homeExtra','Holder home overtravel µs',0,200,50], ['lidMs','Lid open/close wait ms',200,3000,800],
   ['flipMs','Flip wait ms',200,3000,1000], ['spinMs','Spin wait ms',200,3000,1100],
-  ['rotateMs','Layer turn wait ms',200,3000,1200], ['releaseMs','Release wait ms',50,1000,200]
+  ['rotateMs','Layer turn wait ms',200,3000,1200], ['releaseMs','Release wait ms',50,1000,200],
+  ['settleMs','Flip settling dwell ms',0,5000,750]
 ];
 
 function message(text = '') { $('message').textContent = text; }
@@ -42,6 +43,7 @@ function controls() {
   for (const button of $('position-tests').querySelectorAll('button')) button.disabled = !connected || moving;
   for (const id of ['test-flip','test-spin','test-layer'])
     $(id).disabled = !connected || moving || !robotState.calibrated || !robotState.homed;
+  $('setting-settleMs').disabled = !connected || moving || !('settleMs' in settings);
 }
 function render() {
   for (const [f, face] of FACES.entries()) {
@@ -198,6 +200,9 @@ function updateRobot(data) {
   if (data.settings) {
     settings = data.settings;
     for (const [key] of fields) if (key in settings) $(`setting-${key}`).value = settings[key];
+    $('settle-help').textContent = 'settleMs' in settings
+      ? 'After a flip, the lid moves to its open position (lifter below holder), waits for lid travel plus this extra dwell, then closes to seat the cube and reopens. Try 500–1000ms; 0 removes only the extra dwell.'
+      : 'Flip settling dwell requires firmware v0.1.2 or newer. Existing settings can still be saved to this older firmware.';
   }
   $('progress').max = robotState.total || 1; $('progress').value = robotState.done || 0;
   if (robot.connected) {
@@ -225,6 +230,7 @@ $('jog').onclick = () => action(async () => { await robot.request('jog', { servo
 $('save-settings').onclick = () => action(async () => {
   const values={};
   for (const [key,,min,max] of fields) {
+    if (key === 'settleMs' && !(key in settings)) continue;
     const value=Number($(`setting-${key}`).value);
     if (!Number.isInteger(value) || value<min || value>max) throw new Error(`${key}: enter an integer ${min}–${max}.`);
     values[key]=value;

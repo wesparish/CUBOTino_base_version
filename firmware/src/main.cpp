@@ -67,9 +67,14 @@ void event(const char* name) {
 void settingsJson(JsonObject target, const Config& config) {
   for (const auto& field : kFields) target[field.name] = config.*(field.member);
 }
-const char* readConfig(JsonVariantConst source, Config& result) {
-  if (!source.is<JsonObjectConst>() || source.size() != kFields.size()) return "Send all 14 calibration settings";
+const char* readConfig(JsonVariantConst source, Config& result, bool allowLegacy = false) {
+  const bool legacy = allowLegacy && source.size() == kFields.size() - 1 && source["settleMs"].isNull();
+  if (!source.is<JsonObjectConst>() || (source.size() != kFields.size() && !legacy))
+    return "Send all 15 calibration settings";
   for (const auto& field : kFields) {
+    // Old saved records gain the default dwell; old clients retain the current
+    // dwell when saving their original fourteen settings.
+    if (legacy && field.member == &Config::settleMs) continue;
     if (!source[field.name].is<int>()) return "Calibration settings must be integers";
     result.*(field.member) = source[field.name].as<int>();
   }
@@ -78,7 +83,7 @@ const char* readConfig(JsonVariantConst source, Config& result) {
 bool persist(const Config& config, bool calibrated) {
   if (!storageAvailable) return false;
   JsonDocument record;
-  record["version"] = 1;
+  record["version"] = 2;
   record["calibrated"] = calibrated;
   settingsJson(record["settings"].to<JsonObject>(), config);
   String text;
@@ -91,8 +96,10 @@ void loadSettings() {
   const String saved = preferences.getString("settings", "");
   JsonDocument record;
   Config candidate;
-  if (saved.length() && !deserializeJson(record, saved) && record["version"] == 1 &&
-      record["calibrated"].is<bool>() && !readConfig(record["settings"], candidate)) {
+  if (saved.length() && !deserializeJson(record, saved) &&
+      (record["version"] == 1 || record["version"] == 2) &&
+      record["calibrated"].is<bool>() &&
+      !readConfig(record["settings"], candidate, record["version"] == 1)) {
     engine.config = candidate;
     engine.calibrated = record["calibrated"].as<bool>();
   }
@@ -142,7 +149,8 @@ void handle(const char* line) {
     upload.clear(); engine.stop();
   } else if (cmd == "hello") {
     response["protocol"] = 1;
-    response["firmware"] = "phone-first-0.1.1";
+    response["firmware"] = "phone-first-0.1.2";
+    response["settingsVersion"] = 2;
     response["lidPin"] = kLidPin; response["cubePin"] = kCubePin;
     settingsJson(response["settings"].to<JsonObject>(), engine.config);
   } else if (engine.busy()) {
@@ -156,8 +164,8 @@ void handle(const char* line) {
     if ((servo != "lid" && servo != "cube") || !request["us"].is<int>()) error = "Specify lid/cube and integer us";
     else { upload.clear(); error = engine.jog(servo == "lid" ? Servo::Lid : Servo::Cube, request["us"].as<int>()); }
   } else if (cmd == "config") {
-    Config candidate;
-    error = readConfig(request["settings"], candidate);
+    Config candidate = engine.config;
+    error = readConfig(request["settings"], candidate, true);
     if (!error && !persist(candidate, false)) error = "Could not save settings to flash";
     if (!error) {
       upload.clear(); engine.config = candidate; engine.calibrated = false; engine.homed = false;
