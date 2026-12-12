@@ -1,7 +1,7 @@
 name: Phone web preview
 on:
   push:
-    branches: [feat-phone-first-ble]
+    branches: [main]
     paths: ['web/**', 'tests/**', 'package*.json', 'playwright.config.mjs', '.github/workflows/phone-web.yml']
   workflow_dispatch:
 

@@ -1,7 +1,7 @@
 name: ESP32 BLE firmware
 on:
   push:
-    branches: [feat-phone-first-ble]
+    branches: [main]
     paths: ['firmware/**', 'tests/native/**', 'tests/firmware.test.mjs', '.github/workflows/firmware.yml']
   pull_request:
     paths: ['firmware/**', 'tests/native/**', 'tests/firmware.test.mjs', '.github/workflows/firmware.yml']

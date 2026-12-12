@@ -1,11 +1,11 @@
-# Phone-first branch: testing the webpage
+# Phone-first: testing the webpage
 
 Preview: **https://wesparish.github.io/CUBOTino_base_version/**
 
-The `feat-phone-first-ble` branch publishes `web/` through GitHub Actions.
-This is the fork's Pages site, not a separate preview per pull request. `main`
-is unchanged. GitHub Pages must be enabled with **GitHub Actions** as its source;
-the `github-pages` environment must allow this branch to deploy.
+The `main` branch publishes `web/` through GitHub Actions.
+This is the fork's Pages site, not a separate preview per pull request.
+GitHub Pages must be enabled with **GitHub Actions** as its source;
+the `github-pages` environment must allow `main` to deploy.
 
 ## What works without new ESP32 firmware
 
